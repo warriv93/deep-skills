@@ -381,7 +381,7 @@ def cmd_merge(p, args):
         OUT-OF-SCOPE <id> <path>: <why>        per `NOTE out-of-scope` line of the story's current attempt
       EMPTY <id>                               story/<id> has no commit beyond the milestone's branch; nothing merged
       CONFLICT <id> <n>                        rebase aborted; n = conflicts so far
-      RED <id> <cmd> + the log's last 40 lines merge undone (reset --hard ORIG_HEAD)
+      RED <id> <cmd> + the log's last 40 lines merge undone (reset --hard to the branch's tip before it)
       INSTALL-FAILED <id> <cmd> + the log's last 40 lines   quality.install failed; merge undone
       CONTRACT-CHANGED <digest> <repo>: <cmd>  not approved on this machine (`approve`); nothing merged
     Several ids, or --land, are a queue merged in order, each printing its line; --land runs `land` (--next passed on)
@@ -438,13 +438,14 @@ def merge_story(p, target, force):
         print(f"CONFLICT {s['id']} {s['conflicts']}")
         sys.exit(2)
     commits = git_commits(p, ["--end-of-options", f"{branch}..{story_branch}"])
+    before = git(p, "rev-parse", "HEAD", cwd=cwd).stdout.strip()
     git(p, "merge", "--ff-only", "--end-of-options", story_branch, cwd=cwd)
     log = os.path.join(p.root, "contract.log")
     results = []
     open(log, "w").close()
 
     def undo(result, cmd, code):
-        git(p, "reset", "--hard", "ORIG_HEAD", cwd=cwd)
+        git(p, "reset", "--hard", before, cwd=cwd)
         p.save()
         print(f"{result} {s['id']} {cmd}\n" + log_tail(log))
         sys.exit(code)

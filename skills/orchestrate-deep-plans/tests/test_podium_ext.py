@@ -263,6 +263,14 @@ class Merge(Run):
         self.assertEqual(git(self.feature, "rev-parse", "HEAD"), before)
         self.assertEqual(self.milestone()["stories"][0]["status"], "todo")
 
+    def test_a_red_contract_that_moves_orig_head_still_undoes_the_merge(self):
+        self.data["epics"][0]["milestones"][0]["quality"]["contract"] = [{"cmd": "git reset -q --soft HEAD; exit 1"}]
+        self.write()
+        before = git(self.feature, "rev-parse", "HEAD")
+        commit(self.story_branch("S1"), "s.txt", "feat: one")
+        self.podium("merge", "S1", code=3)
+        self.assertEqual(git(self.feature, "rev-parse", "HEAD"), before)
+
     def test_installs_the_dependencies_before_the_contract(self):
         m = self.data["epics"][0]["milestones"][0]
         m["quality"]["install"] = {"cmd": "echo deps > installed.txt"}
