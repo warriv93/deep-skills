@@ -62,9 +62,9 @@ Done when every milestone has a pattern and a verdict, every unvaluable one a wa
 
 ## Sign-off
 
-One sign-off before any milestone of the cut is planned: `AskUserQuestion` when available, its first question **Approve** (Recommended) / **Move items** (the user says which into which), then one question per warning, **Fold** (Recommended) / **Keep**, with a reason in the notes; at most three questions per call, so more warnings take more calls. Without `AskUserQuestion`, the same questions in text. Unavailable → each answer is an assumption (SKILL.md, The human), the recommended option taken.
+One sign-off before any milestone of the cut is planned: `AskUserQuestion` when available, its first question **Approve** (Recommended) / **Move items** (the user says which into which), then one question per warning, **Fold** (Recommended) / **Keep**, with a reason in the notes, then one per new milestone's title (SKILL.md, Titling a milestone); at most three questions per call, so more warnings take more calls. Without `AskUserQuestion`, the same questions in text. Unavailable → each answer is an assumption (SKILL.md, The human), the recommended option taken.
 
-Done when every warning is answered and the cut is approved.
+Done when every warning and title is answered and the cut is approved.
 
 ## On approval
 
