@@ -1094,7 +1094,7 @@ def register_note_stage(p):
         p.save()
 
 
-def story_prompt(p, m, s, retry=None):
+def story_prompt(p, m, s, retry=None, keep=False):
     """phase-3-build.md's story prompt (its single source), filled in for one story."""
     register_note_stage(p)
     with open(PHASE_3) as f:
@@ -1102,7 +1102,8 @@ def story_prompt(p, m, s, retry=None):
     trees = "\n".join(f"{r}: {t}" + (f" (milestone branch {b})" if b else "") for r, _, t, b in story_trees(p, m, s))
     text = (template.replace(" <repo>: <path>, one per line.", "\n" + trees).replace("<podium>", podium_cli(p.root))
             .replace("<podium dir>", podium_dir(p.root)).replace("<milestone>", safe_id(m["id"])).replace("<id>", s["id"]))
-    return text + (f"\n\nPrevious attempt failed: {retry}" if retry else "")
+    kept = f"\nIts commits are still on story/{s['id']}: keep them and fix only what that failure names." if keep else ""
+    return text + (f"\n\nPrevious attempt failed: {retry}{kept}" if retry else "")
 
 
 def handoff_prompt(p, m, s):
@@ -1235,10 +1236,10 @@ def launch(p, m, s, retry=None):
     return launch_wave(p, [(m, s)], retry)[0]
 
 
-def launch_wave(p, stories, retry=None):
+def launch_wave(p, stories, retry=None, keep=False):
     """Dispatch each (milestone, story) as `launch` does, running quality.install in all their new worktrees at once:
     a line per story, in order. Each story shows `working` while its install runs, and goes back on INSTALL-FAILED."""
-    placed = [place(p, m, s, retry) for m, s in {(m["id"], s["id"]): (m, s) for m, s in stories}.values()]
+    placed = [place(p, m, s, retry, keep) for m, s in {(m["id"], s["id"]): (m, s) for m, s in stories}.values()]
     jobs = [(x, c, name, tree) for x in placed if not isinstance(x, str)
             for c in install_step(x["milestone"]) for name, _, tree, _ in x["trees"]]
     before = {id(x["story"]): {k: x["story"].get(k) for k in ("status", "startedAt")} for x, *_ in jobs}
@@ -1262,11 +1263,11 @@ def launch_wave(p, stories, retry=None):
             p.save()
             lines.append(f"INSTALL-FAILED {safe_id(x['story']['id'])} {why}")
         else:
-            lines.append(dispatch(p, *p.story(x["story"]["id"], x["milestone"]["id"]), x, retry))
+            lines.append(dispatch(p, *p.story(x["story"]["id"], x["milestone"]["id"]), x, retry, keep))
     return lines
 
 
-def place(p, m, s, retry):
+def place(p, m, s, retry, keep=False):
     """The story's worktrees, made: {milestone, story, trees, undo}, or its SKIP or FAILED line with nothing left
     made."""
     sid, model = safe_id(s["id"]), s.get("model") or MODELS["story"]
@@ -1307,6 +1308,8 @@ def place(p, m, s, retry):
             undo()
             return f"FAILED {sid} {name}: the milestone has no checkout or branch for it"
         os.makedirs(os.path.dirname(tree), exist_ok=True)
+        if keep:
+            start = sha_of(src, f"refs/heads/story/{sid}") or start
         ok, _, why = git_in(src, "worktree", "add", "-B" if retry else "-b", f"story/{sid}", "--end-of-options", tree, start)
         if not ok:
             undo()
@@ -1328,10 +1331,10 @@ def install(p, placed, c, name, tree):
     return placed["story"]["id"], name, (log_tail(log).splitlines() or ["exit non-zero"])[-1]
 
 
-def dispatch(p, m, s, placed, retry):
+def dispatch(p, m, s, placed, retry, keep=False):
     """Start the agent of a placed story and record it: its LAUNCHED, PROMPT or FAILED line."""
     sid, model, trees = safe_id(s["id"]), s.get("model") or MODELS["story"], placed["trees"]
-    text = story_prompt(p, m, s, retry)
+    text = story_prompt(p, m, s, retry, keep)
     if dispatcher(p) == "paseo":
         model, home = paseo_provider(model), trees[0][2]
         title = f"{sid} · {s.get('title', '')}".rstrip(" ·")
@@ -1388,11 +1391,12 @@ def awaited(p, m):
 def cmd_launch(p, args):
     """Dispatch ready stories (phase-3-build.md, Dispatch) and record each.
 
-    launch [<milestone>/]<story>... [--retry <reason, or @file>] [--force]
+    launch [<milestone>/]<story>... [--retry <reason, or @file> [--keep]] [--force]
     A worktree on story/<id> beside the repo, quality.install run in every new worktree at once, then with this
     machine's dispatcher paseo a Paseo workspace and agent running the story prompt; records status, attempts, agent,
     branch, worktrees, startedAt and a `dispatched` event.
-    --retry retires the last attempt first, starts the branch afresh and adds the reason to the prompt.
+    --retry retires the last attempt first, starts the branch afresh and adds the reason to the prompt; with --keep it
+    reopens story/<id> at the last attempt's commits instead.
       LAUNCHED <id> paseo agent=<id> model=<provider>
       PROMPT <file> model=<model>          dispatcher agent: hand the file to the Agent tool
       SKIP <id> <why> | FAILED <id> <why>   nothing recorded, worktree undone
@@ -1401,9 +1405,9 @@ def cmd_launch(p, args):
     Launches nothing when a story's milestone is another person's, unless --force.
     """
     retry = args[args.index("--retry") + 1] if "--retry" in args else None
-    ids = [a for a in args if a not in ("--retry", retry, "--force")]
-    if not ids:
-        sys.exit("launch [<milestone>/]<story>... [--retry <reason, or @file>] [--force]")
+    ids = [a for a in args if a not in ("--retry", retry, "--force", "--keep")]
+    if not ids or ("--keep" in args and not retry):
+        sys.exit("launch [<milestone>/]<story>... [--retry <reason, or @file> [--keep]] [--force]")
     if retry and retry.startswith("@"):
         with open(retry[1:]) as f:
             retry = f.read().strip()
@@ -1413,7 +1417,7 @@ def cmd_launch(p, args):
     for mid in dict.fromkeys(p.story(sid, mid or None)[0]["id"] for mid, sid in targets):
         if awaited(p, p.milestone(mid)):
             print(f"NOTE {mid} is waiting for {' '.join(awaited(p, p.milestone(mid)))}; launching anyway")
-    for line in launch_wave(p, [p.story(sid, mid or None) for mid, sid in targets], retry):
+    for line in launch_wave(p, [p.story(sid, mid or None) for mid, sid in targets], retry, "--keep" in args):
         print(line)
 
 

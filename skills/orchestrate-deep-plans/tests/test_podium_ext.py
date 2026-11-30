@@ -1551,6 +1551,16 @@ class Launch(Run):
             self.assertIn("Previous attempt failed: red contract", f.read())
         self.assertEqual([e["type"] for e in self.events()], ["dispatched", "retry", "dispatched"])
 
+    def test_a_kept_retry_reopens_the_story_branch_at_the_first_attempts_commits(self):
+        self.podium("launch", "S1")
+        tree = f"{self.main}-S1"
+        commit(tree, "done.txt", "attempt 1")
+        first = git(tree, "rev-parse", "HEAD")
+        self.podium("launch", "S1", "--retry", "dup gate", "--keep")
+        self.assertEqual(git(tree, "rev-parse", "HEAD"), first)
+        with open(os.path.join(self.run_dir, "podium", "stories", "M1", "S1.prompt")) as f:
+            self.assertIn("Its commits are still on story/S1", f.read())
+
     def test_a_retry_reopens_the_stories_its_failure_blocked(self):
         self.podium("launch", "S1")
         self.podium("set", "S1", "status=failed")
