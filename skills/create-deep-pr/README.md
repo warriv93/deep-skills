@@ -10,6 +10,7 @@ Takes finished work in any GitHub repo to a draft pull request: branched, commit
 - Has one fresh-context agent review the whole diff for defects and design (logic the repo already has, bolted-on special cases, pass-through modules), and fixes its blockers and should-fixes before the push.
 - For UI changes, boots the app (an instance already running counts only if it serves this checkout and started after HEAD), screenshots each changed screen with Playwright, with before and after shots when the app starts fast, and posts them to a `pr-screenshots` orphan branch.
 - Renders the change's Egon.io domain stories (named by you, or an `/orchestrate-deep-plans` milestone's) to PNGs and posts them the same way, under a Domain stories section that names any story a later decision outdated.
+- When the branch changes how data moves (a request, an event, a read or write, a call), draws the path before and after as two Egon.io domain stories read from the code, laid out left to right with the changed steps in green, and puts them under a Flow section right after the opening what. Needs the separately installed `deep-domain-storytelling` skill; without it the step is skipped.
 - Writes the body as an inverted pyramid shaped like 3-5 of the repo's recent merged PRs, with deep links into the diff for the lines that carry the change. Updates the PR instead when one is already open for the branch.
 - Ends with the PR link, the checks that ran and the files left out. It never requests a Copilot review.
 

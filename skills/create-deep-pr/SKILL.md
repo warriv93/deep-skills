@@ -73,6 +73,19 @@ Run this step when the branch changes what a user sees (templates, styles, compo
 
 **Domain stories** (Egon.io `<Title>.egn.svg` files) get posted the same way, whether or not the UI changed. Take their folder from the arguments or the conversation, else from the run dir `.deep-plan/` of an `/orchestrate-deep-plans` run: in `podium/podium.json`, the milestone this PR is for (named in the conversation, else `active.milestone`), its or its epic's `domainStories.stories[].path`, relative to `.deep-plan/`. Otherwise there are none; skip without searching the disk. Render each with `node ~/.claude/skills/create-deep-pr/scripts/render-svg.mjs <svg> <scratchpad>/domain-story-<kebab title>.png`, since GitHub won't show the embedded SVG, and pass the PNGs to `post-screenshots.sh`. Before posting, compare each story with the final design (spec, decisions in the conversation). Done when every story is posted, and each one a later decision changed is named with what changed.
 
+## 5b. Flow
+
+The **flow** is the path the change runs through, drawn as a domain story: who does what with which work object, from its trigger to its outcome, through each service, store and external system on the way. A Before picture above an After picture lets the reviewer see at a glance what the change does to the data.
+
+Draw it when the branch changes that path: a request or response, an event, a read or write, a call that appears or goes away, a decision a service makes. Skip it for a refactor, formatting, styles, tests or docs alone, and when `~/.claude/skills/deep-domain-storytelling/` is missing, a separately installed skill (the report says so).
+
+1. **Read** the path at the base (`git show origin/HEAD:<file>`) and at HEAD, and write `Before.story.json` and `After.story.json` into `<scratchpad>/flow/` by that skill's `references/spec.md`. Title them `<flow> - Before` and `<flow> - After`, with the descriptions `Read from the code on <base branch>.` and `Read from the code on this branch.`, at most 7 sentences each. After repeats Before's actors, work objects and verbs wherever a step is unchanged, and marks each added or altered sentence `"changed": true`. A path the branch creates gets After alone; one it removes gets Before alone.
+2. **Pin** both left to right. Number the actors in the order After's path first reaches them (Before's actors that After drops go where they stood) and pin actor `k` at `[2k, 0]` in both stories, so a shared actor stands in the same column in each. Pin each work object in the column between its two actors: row `-1` when its sentence runs rightwards, `1` when it runs back, `-2` or `2` for a second object in the same slot. An object with no receiving actor goes at its actor's column plus one, row `-1`.
+3. **Render**: `python3 ~/.claude/skills/deep-domain-storytelling/scripts/story2egn.py --text-scale 1.6 --pin-step 200x170 --out-dir <scratchpad>/flow <specs>`, then each `.egn.svg` through `render-svg.mjs` to `flow-before.png` and `flow-after.png`. Act on every warning as that skill's "When the generator complains" says, and look at both PNGs.
+4. **Post** the PNGs and the two `.egn.svg` files with `post-screenshots.sh`.
+
+Done when the posted pictures rendered without a warning, each numbered sentence can be followed with no text under an arrow, every `changed` sentence matches a hunk of the diff, and every hunk that changes behaviour on the path has a `changed` sentence.
+
 ## 6. Push and open the PR
 
 Run `push-preview.sh <repo-root> origin <branch> --paths <every directory and file this task changed>` and show its output: the target, each commit, the file count and any suspicious file. Done when it exited 0 with no `SUSPICIOUS` line and no `FLAG` on a commit; otherwise stop and put the lines to the user (exit 2 means the remote has commits the branch lacks, so rebasing or merging is their call).
@@ -88,9 +101,10 @@ The Start here links need the PR's number, so a new PR gets its body in two pass
 
 **Title**: the same kind of sentence as the commit subject.
 
-**Body**: write it to a file in the scratchpad. It's an **inverted pyramid**: a reviewer who stops after any section has read the most important part. Shape it like the repo's recent merged PRs: run `~/.claude/skills/create-deep-pr/scripts/pr-style.sh <repo-root>`, which prints their sections, checklist and link habits and one example body, and don't fetch PRs by hand. Size it to the diff: a one-line fix gets a few lines, and a cross-cutting change gets the full set. Write in plain, specific prose. If the repo has no merged PRs to copy, use these sections, in this order, and only the ones that earn their place:
+**Body**: write it to a file in the scratchpad. It's an **inverted pyramid**: a reviewer who stops after any section has read the most important part. Shape it like the repo's recent merged PRs: run `~/.claude/skills/create-deep-pr/scripts/pr-style.sh <repo-root>`, which prints their sections, checklist and link habits and one example body, and don't fetch PRs by hand. Size it to the diff: a one-line fix gets a few lines, and a cross-cutting change gets the full set. A flow from step 5b goes in whatever shape the repo uses, as `## Flow` right after the opening what. Write in plain, specific prose. If the repo has no merged PRs to copy, use these sections, in this order, and only the ones that earn their place:
 
 - `## What`: the behaviour change in user terms, in 1-3 sentences, ending on `**Risk: low | medium | high**: <one-line reason>`. Put `## Why` first when the reason isn't obvious from the what.
+- `## Flow`: from step 5b. One line naming the step numbers After adds, changes or drops, and that the stories were read from the code. Then `**Before**` over its image and `**After**` over its image, each as `<img src="<url from its image line>" width="<w>%">`: the wider PNG at 100% and the other at its pixel width over the wider's, so both draw at one scale. End on a line linking the two `.egn.svg` files (their image lines without the `!`), which open in egon.io.
 - `## Issue`: the issue or ticket link on its own line.
 - `## Domain stories`: the process the change serves, from step 5. Per story a bold title line and its image. Under the heading, one line per story a later decision outdated, naming what changed. When the sources are committed (`git ls-files` lists them) or otherwise on GitHub, link their folder, noting the `.egn.svg` files open in egon.io.
 - `## Start here`: 3-7 links to the lines that carry the change (the behaviour change itself, and each seam: an endpoint, a schema change, a flag, a function or component other code uses), ranked by how much a mistake there would hurt, each `[<file>:<line>](<link>): <what it does>`. Make the links with `~/.claude/skills/create-deep-pr/scripts/deep-links.sh <owner/repo> <number> <path:line>...`. Skip it for a diff a reviewer reads in one screen.
@@ -110,6 +124,6 @@ End with the PR link on its own line so it's clickable. Follow it with 2-3 lines
 - the branch, and whether the PR is a draft or ready
 - the checks that ran
 - the agent review: findings fixed and declined, and the open nits
-- whether screenshots and domain stories were posted, or why not
+- whether screenshots, the flow and domain stories were posted, or why not
 - who to ask for review: the most frequent recent author of the files carrying the change besides the user (`git shortlog -sn --since=1.year -- <files>`), which also covers a change that builds on code the user doesn't know well
 - files left out of the commit
