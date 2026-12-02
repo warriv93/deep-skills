@@ -27,7 +27,7 @@ Start the app in the background, logging to a file. Poll its URL until it answer
 
 ## 3. Capture
 
-Use the Playwright MCP tools to log in and set up the state, and `shots.mjs` to take the shots:
+Use the tools of the headless `playwright` MCP server (`mcp__playwright__*`), never another browser server such as a signed-in one, to log in and set up the state, and `shots.mjs` to take the shots:
 
 1. Set the viewport to 1440x900 with `browser_resize`.
 2. Navigate to the page and log in.

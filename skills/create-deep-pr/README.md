@@ -37,7 +37,7 @@ Run it from the repo root; it symlinks every skill into `~/.claude/skills/`. Kee
 Also needs:
 
 - `git` and `gh`, logged in with push access to the repo.
-- The Playwright MCP tools for screenshots, or the repo's own Playwright/e2e setup, which the skill uses when it has one.
+- The headless `playwright` MCP server (`mcp__playwright__*`) for screenshots, or the repo's own Playwright/e2e setup, which the skill uses when it has one.
 - `/run` or a project skill that launches the app, when present; otherwise the run recipe comes from the README, `docs/`, launch configs and `package.json` scripts.
 
 ## Scripts
