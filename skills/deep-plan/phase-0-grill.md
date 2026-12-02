@@ -20,12 +20,14 @@ The repo answers first; the user answers only what the repo cannot.
 
    **Cross-milestone questions**, under `/orchestrate-deep-plans`: a question whose answer shapes other milestones of the epic is the orchestrator's, not this grill's → report `OPEN DECISION <question>: affects <milestones>` in one line and stop until it returns the outcome.
 
+   **Options carry their cost:** each option of a design question says what it adds to the codebase (new tables, entities, events, listeners, endpoints, config, releases of another repo) and a rough count of lines of main code, read off the closest existing implementation in the recon note. The smallest option that meets the success criteria is always one of them, and it is the one marked (Recommended) unless its description names the criterion it fails.
+
    **UI questions** (layout, placement, hierarchy, visual treatment) wait for the mock: list them under "Open UI questions" in the Spec Brief, and Phase 0.5 answers them there.
 
    While the user answers a round, run a background subagent on the work off the critical path: deepen `recon-note.md` where the questions touch it, and draft `.deep-plan/architecture.draft.md` for the modules the settled answers already fix, listing each assumption.
 4. Resolve factual unknowns with `/research` on primary sources.
-5. **Write `.deep-plan/spec-brief.md`:** objectives, features, constraints, non-goals, resolved decisions, open UI questions, success criteria. End it with an "Assumptions" section: a numbered list of what the brief assumes that the user never said.
-6. **Gate:** put the Assumptions list to the user first, each to confirm or correct; then the user explicitly signs off the Spec Brief. Then checkpoint.
+5. **Write `.deep-plan/spec-brief.md`:** objectives, features, constraints, non-goals, resolved decisions, open UI questions, success criteria. End it with an "Assumptions" section: a numbered list of what the brief assumes that the user never said, each that adds a rule, a state or a component marked `adds`.
+6. **Gate:** put the Assumptions list to the user first, each to confirm or correct; then the user explicitly signs off the Spec Brief. An `adds` assumption the user hasn't confirmed stays out of the build, recorded as a non-goal. Then checkpoint.
 
 ## Phase 0.5 — Mock the UI (frontend work only)
 

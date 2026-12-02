@@ -11,6 +11,7 @@ Run `/codebase-design` to shape the feature into deep modules:
 - Seams that let each slice be built and tested in isolation.
 - Platform constraints confirmed in Phase 0 honored (edge, serverless, document store…).
 - Built on `CONTEXT.md`, ADRs and the recon note's reuse list; view/state seams derived from the signed-off mock (UI work).
+- A mechanism an earlier milestone added to clear a review finding is reused here only when the user asks for it.
 
 Write the result to `.deep-plan/architecture.md`: modules, interfaces, seams, and which existing code each reuses. Phase 2 plans from this file.
 
