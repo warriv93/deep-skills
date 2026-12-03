@@ -15,6 +15,8 @@ Run `/codebase-design` to shape the feature into deep modules:
 
 Write the result to `.deep-plan/architecture.md`: modules, interfaces, seams, and which existing code each reuses. Phase 2 plans from this file.
 
+**Names** are settled here: `architecture.md` names every new class and public method, each matched to its nearest existing counterpart in the repo and its suffix convention (a framework service class ends in `Service`; a plural noun reads as a collection). Flows that run side by side take one verb per step, the same on both sides, and each method name and role word (`Sender`, `Router`) means one thing. Done when no name is left to a slice: renaming after review costs a commit per stacked PR and can drop an approval.
+
 ## Pin the verification contract
 
 The **contract** is the gate set, pinned as `.deep-plan/contract.cmds`: one `<name>: <command>` line per gate, run from the repo root by `scripts/gates.sh` (SKILL.md, Contract runs). `gates.sh .` alone lists the gates it detects (test, lint, typecheck, format, coverage); write those into the file, and add a line for each CI job that gates a PR and that no detected gate covers (build, e2e). The install command and the single-test-file command are templates, so they go on the ledger instead.
