@@ -105,6 +105,16 @@ class Run(unittest.TestCase):
                             {"id": "S2", "title": "Two", "status": "todo", "deps": ["S1"], "model": "sonnet", "attempts": 0}]}]}]}
         self.write()
 
+    def turn_with_stub(self, script):
+        """The lines `cmd_turn` prints in process while `podium` is a Python stub running `script`."""
+        stub = os.path.join(self.tmp, "podium-stub.py")
+        with open(stub, "w") as f:
+            f.write(script)
+        ext, out = self.ext(), io.StringIO()
+        with unittest.mock.patch.object(ext, "PODIUM", [sys.executable, stub]), contextlib.redirect_stdout(out):
+            ext.cmd_turn(Podium(self.run_dir), [])
+        return out.getvalue().splitlines()
+
     def write(self):
         os.makedirs(os.path.join(self.run_dir, "podium"), exist_ok=True)
         with open(os.path.join(self.run_dir, "podium", "podium.json"), "w") as f:
@@ -971,16 +981,10 @@ class Recur(Run):
     """turn, in process, with a stub `podium` whose `findings --recur` prints `findings`."""
 
     def turn(self, findings, code=0):
-        stub = os.path.join(self.tmp, "podium-stub.py")
-        with open(stub, "w") as f:
-            f.write("import os, sys\nif sys.argv[1] == 'self-update':\n    print('OK podium abc1234')\n    sys.exit(0)\n"
-                    f"open({os.path.join(self.tmp, 'recur-cwd')!r}, 'w').write(os.getcwd())\n"
-                    f"sys.stdout.write({''.join(l + chr(10) for l in findings)!r})\n"
-                    f"print('podium: findings failed hard', file=sys.stderr)\nsys.exit({code})\n")
-        ext, out = self.ext(), io.StringIO()
-        with unittest.mock.patch.object(ext, "PODIUM", [sys.executable, stub]), contextlib.redirect_stdout(out):
-            ext.cmd_turn(Podium(self.run_dir), [])
-        return out.getvalue().splitlines()
+        return self.turn_with_stub("import os, sys\nif sys.argv[1] == 'self-update':\n    print('OK podium abc1234')\n    sys.exit(0)\n"
+                                   f"open({os.path.join(self.tmp, 'recur-cwd')!r}, 'w').write(os.getcwd())\n"
+                                   f"sys.stdout.write({''.join(l + chr(10) for l in findings)!r})\n"
+                                   f"print('podium: findings failed hard', file=sys.stderr)\nsys.exit({code})\n")
 
     def test_runs_in_the_run_dir_so_podium_finds_the_run_wherever_the_turn_started(self):
         self.turn([])
@@ -1003,6 +1007,61 @@ class Recur(Run):
         out = self.turn([], code=1)
         self.assertEqual(out[1], "WARN findings podium: findings failed hard")
         self.assertTrue(any(l.startswith("SYNC") or l.startswith("FF") for l in out), out)
+
+
+class Doctor(Run):
+    """turn, in process, with a stub `podium` whose `doctor --fix` prints `lines` and exits `code`."""
+
+    def turn(self, lines, code=0, error=""):
+        return self.turn_with_stub("import os, sys\nif sys.argv[1] == 'self-update':\n    sys.exit(0)\n"
+                                   "if sys.argv[1] != 'doctor':\n    sys.exit(0)\n"
+                                   f"open({os.path.join(self.tmp, 'doctor-args')!r}, 'w').write(' '.join(sys.argv[1:]))\n"
+                                   f"sys.stdout.write({''.join(l + chr(10) for l in lines)!r})\n"
+                                   f"print({error!r}, file=sys.stderr)\nsys.exit({code})\n")
+
+    def test_the_turn_runs_doctor_fix_and_prints_its_lines_after_the_pull(self):
+        fixed = ["FIXED renumbered M4 in us2 → M5", "LEFT M7 in e, f: both started"]
+        out = self.turn(fixed)
+        with open(os.path.join(self.tmp, "doctor-args")) as f:
+            self.assertEqual(f.read(), "doctor --fix")
+        self.assertEqual(out[1:3], fixed)
+
+    def test_a_clean_run_prints_no_doctor_line(self):
+        self.assertFalse([l for l in self.turn([]) if "doctor" in l or l.startswith(("FIXED", "LEFT"))])
+
+    def test_an_older_podium_without_doctor_prints_nothing_extra(self):
+        out = self.turn([], code=2, error="podium: unknown command 'doctor'")
+        self.assertFalse([l for l in out if "doctor" in l or l.startswith(("FIXED", "LEFT", "WARN"))], out)
+
+
+class Refs(Run):
+    """Two milestones holding M4, in epics us1 and us2."""
+
+    def setUp(self):
+        super().setUp()
+        self.data["epics"] = [{"id": "us1", "title": "U1", "milestones": [
+            {"id": "M4", "title": "Login", "status": "todo", "stories": [{"id": "a", "title": "A", "status": "todo"}]}]},
+            {"id": "us2", "title": "U2", "milestones": [
+                {"id": "M4", "title": "Logout", "status": "todo", "stories": [{"id": "b", "title": "B", "status": "todo"}]},
+                {"id": "M5", "title": "Next", "status": "todo"}]}]
+        self.data["active"] = {"epic": "us2", "milestone": "M5"}
+        self.write()
+
+    def test_find_story_resolves_a_milestone_ref_naming_its_epic(self):
+        m, s = self.ext().find_story(Podium(self.run_dir), "M4@us2/b")
+        self.assertEqual((m["title"], s["id"]), ("Logout", "b"))
+
+    def test_find_story_finds_nothing_for_an_ambiguous_or_unknown_ref(self):
+        ext, p = self.ext(), Podium(self.run_dir)
+        self.assertEqual(ext.find_story(p, "M4/a"), (None, None))
+        self.assertEqual(ext.find_story(p, "M9/a"), (None, None))
+
+    def test_asana_done_for_a_ref_follows_the_milestone_it_names(self):
+        self.data["epics"][1]["milestones"][0]["status"] = "dropped"
+        self.write()
+        ext, p = self.ext(), Podium(self.run_dir)
+        self.assertFalse(ext.unanswered(p, "ACT asana-done M4@us2"))
+        self.assertTrue(ext.unanswered(p, "ACT asana-done M4@us1"))
 
 
 class Bases(Run):

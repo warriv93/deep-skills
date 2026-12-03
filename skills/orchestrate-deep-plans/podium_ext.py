@@ -23,7 +23,7 @@ from datetime import datetime, timezone
 from podium_dashboard import human, sync
 from podium_dashboard.commands import apply_set, cmd_status, require_owner, split_flags
 from podium_dashboard.files import git_argv, write_atomic
-from podium_dashboard.state import NOW, checkout_path, http, podium_dir, podium_url, queued_requests
+from podium_dashboard.state import NOW, checkout_path, find_milestone, http, podium_dir, podium_url, queued_requests
 
 UTC = lambda epoch: datetime.fromtimestamp(int(epoch), timezone.utc).isoformat()
 GENERATED = {"planned", "commit", "landed"}
@@ -1118,11 +1118,18 @@ def handoff_prompt(p, m, s):
             + story_prompt(p, m, s) + "\n")
 
 
+def milestone_named(p, ref):
+    """The milestone `ref` (`<id>` or `<id>@<epic>`) names, or None when it names none or several."""
+    try:
+        return find_milestone(p.data, ref)
+    except LookupError:
+        return None
+
+
 def find_story(p, ident):
-    """(milestone, story) for `<story>` of the active milestone or `<milestone>/<story>`, else (None, None)."""
+    """(milestone, story) for `<story>` of the active milestone or `<milestone ref>/<story>`, else (None, None)."""
     mid, _, sid = (ident or "").rpartition("/")
-    mid = mid or p.active().get("milestone")
-    m = next((x for x in p.milestones() if x.get("id") == mid), None)
+    m = milestone_named(p, mid or p.active().get("milestone"))
     s = next((x for x in (m or {}).get("stories", []) if x.get("id") == sid), None)
     return (m, s) if s else (None, None)
 
@@ -2057,7 +2064,7 @@ def unanswered(p, line):
     words = line.split()
     if words[:2] != ["ACT", "asana-done"] or len(words) < 3:
         return True
-    m = next((m for m in p.milestones() if m.get("id") == words[2]), {})
+    m = milestone_named(p, words[2]) or {}
     return not (m.get("status") in ("dropped", "moved") or (m.get("asana") or {}).get("keep"))
 
 
@@ -2195,7 +2202,10 @@ def cmd_turn(p, args):
     turn [--force]
     First self_update's lines (UPDATED|SKIP|WARN skills|podium …, RELOAD skills, RESTART server), then
       RECUR <key> ×<runs> — <title>                 an open finding recurring across runs, at most daily
-    then `podium sync pull`'s line, then
+    then `podium sync pull`'s line, then `podium doctor --fix`'s, none on a clean run:
+      FIXED <what was repaired>                     a safe problem healed (a duplicate milestone id renumbered)
+      LEFT <what remains>                           a problem only the user can settle: tell them
+    then
       FF <repo> <base> <old>..<new> (<n> commits)   base fast-forwarded to origin
       BEHIND <repo> <base> <n>: <why>               left alone: diverged, or its checkout has changes
       FETCH-FAILED <repo>: <why> | SYNC <n> repos up to date
@@ -2218,8 +2228,8 @@ def cmd_turn(p, args):
     pass_through("findings", "findings", "--recur", timeout=120, cwd=p.root)
     pulled = sync.pull(p)
     print(pulled)
-    if pulled.startswith("PULLED"):
-        p.load()
+    pass_through("doctor", "doctor", "--fix", timeout=60, cwd=p.root)
+    p.load()
     out, fetched = sync_bases(p)
     prs, gh = refresh_open_prs(p)
     out += prs
