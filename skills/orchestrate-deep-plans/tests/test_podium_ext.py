@@ -1020,7 +1020,7 @@ class Doctor(Run):
                                    f"print({error!r}, file=sys.stderr)\nsys.exit({code})\n")
 
     def test_the_turn_runs_doctor_fix_and_prints_its_lines_after_the_pull(self):
-        fixed = ["FIXED renumbered M4 in us2 → M5", "LEFT M7 in e, f: both started"]
+        fixed = ["FIXED renumbered M4@us2 -> M5", "LEFT DUPLICATE M7 in e, f: both copies are mine"]
         out = self.turn(fixed)
         with open(os.path.join(self.tmp, "doctor-args")) as f:
             self.assertEqual(f.read(), "doctor --fix")
@@ -1055,6 +1055,13 @@ class Refs(Run):
         ext, p = self.ext(), Podium(self.run_dir)
         self.assertEqual(ext.find_story(p, "M4/a"), (None, None))
         self.assertEqual(ext.find_story(p, "M9/a"), (None, None))
+
+    def test_a_story_of_one_of_two_milestones_with_an_id_launches_by_its_ref(self):
+        os.environ["PODIUM_ME"] = "alice"
+        self.data["epics"][1]["milestones"][0].update(owner="alice", branch="feat")
+        self.write()
+        self.assertTrue(self.podium("launch", "M4@us2/b").startswith("PROMPT "))
+        self.assertEqual(self.state()["epics"][1]["milestones"][0]["stories"][0]["status"], "working")
 
     def test_asana_done_for_a_ref_follows_the_milestone_it_names(self):
         self.data["epics"][1]["milestones"][0]["status"] = "dropped"

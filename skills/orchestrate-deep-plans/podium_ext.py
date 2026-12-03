@@ -23,7 +23,8 @@ from datetime import datetime, timezone
 from podium_dashboard import human, sync
 from podium_dashboard.commands import apply_set, cmd_status, require_owner, split_flags
 from podium_dashboard.files import git_argv, write_atomic
-from podium_dashboard.state import NOW, checkout_path, find_milestone, http, podium_dir, podium_url, queued_requests
+from podium_dashboard.state import (NOW, checkout_path, find_milestone, http, podium_dir, podium_url, queued_requests,
+                                    ref_of)
 
 UTC = lambda epoch: datetime.fromtimestamp(int(epoch), timezone.utc).isoformat()
 GENERATED = {"planned", "commit", "landed"}
@@ -417,7 +418,7 @@ def merge_story(p, target, force):
     """`merge` of one story, exiting with its result's code: 1 CONTRACT-CHANGED, 2 CONFLICT, 3 RED, 4 INSTALL-FAILED,
     5 EMPTY."""
     mid, _, sid = target.rpartition("/")
-    require_owner(p, p.story(sid, mid or None)[0]["id"], force)
+    require_owner(p, ref_of(p.data, p.story(sid, mid or None)[0]), force)
     m, s = p.story(sid, mid or None)  # claiming pulls, which replaces p.data
     branch, story_branch = m.get("branch"), f"story/{safe_id(s['id'])}"
     if not branch:
@@ -462,8 +463,9 @@ def merge_story(p, target, force):
     s.update(status="done", commits=[{k: v for k, v in c.items() if k != "at"} for c in commits], finishedAt=NOW())
     for c in commits:
         p.event("commit", m["id"], s["id"], at=c["at"], sha=c["sha"], subject=c["subject"])
+    ref = ref_of(p.data, m)
     p.save()
-    m = p.milestone(m["id"])  # as saved, with what other commands wrote while the contract ran
+    m = p.milestone(ref)  # as saved, with what other commands wrote while the contract ran
     wave = not any(o.get("status") in ("working", "approval") for o in m.get("stories", []))
     p.event("merged", m["id"], s["id"], into=branch, **({"wave": True} if wave else {}))
     print(f"MERGED {s['id']} {len(commits)} commits; ready: {' '.join(p.ready(m)) or '-'}")
@@ -1270,7 +1272,7 @@ def launch_wave(p, stories, retry=None, keep=False):
             p.save()
             lines.append(f"INSTALL-FAILED {safe_id(x['story']['id'])} {why}")
         else:
-            lines.append(dispatch(p, *p.story(x["story"]["id"], x["milestone"]["id"]), x, retry, keep))
+            lines.append(dispatch(p, *p.story(x["story"]["id"], ref_of(p.data, x["milestone"])), x, retry, keep))
     return lines
 
 
@@ -1420,8 +1422,8 @@ def cmd_launch(p, args):
             retry = f.read().strip()
     targets = [target.rpartition("/")[::2] for target in ids]
     for mid, sid in targets:
-        require_owner(p, p.story(sid, mid or None)[0]["id"], "--force" in args)
-    for mid in dict.fromkeys(p.story(sid, mid or None)[0]["id"] for mid, sid in targets):
+        require_owner(p, ref_of(p.data, p.story(sid, mid or None)[0]), "--force" in args)
+    for mid in dict.fromkeys(ref_of(p.data, p.story(sid, mid or None)[0]) for mid, sid in targets):
         if awaited(p, p.milestone(mid)):
             print(f"NOTE {mid} is waiting for {' '.join(awaited(p, p.milestone(mid)))}; launching anyway")
     for line in launch_wave(p, [p.story(sid, mid or None) for mid, sid in targets], retry, "--keep" in args):
@@ -1682,8 +1684,9 @@ def cmd_land(p, args):
         extra.append(f"RELEASED {sid}" if gone else f"HANDOFF {sid} still held: no Podium answered")
     head = f"LANDED {sid}"
     if "--next" in args:
+        ref = ref_of(p.data, m)
         p.refresh()  # retiring can take minutes: decide the wave from podium.json as it is now
-        m = p.milestone(m["id"])
+        m = p.milestone(ref)
         busy = [x["id"] for x in m.get("stories", []) if x.get("status") in ("working", "approval")]
         if not m.get("buildAll"):
             head += "; buildAll off"
@@ -1694,7 +1697,7 @@ def cmd_land(p, args):
             head += f"; wave waits on {' '.join(busy)}"
         else:
             ready = p.ready(m)
-            out = list(zip(ready, launch_wave(p, [p.story(r, m["id"]) for r in ready])))
+            out = list(zip(ready, launch_wave(p, [p.story(r, ref) for r in ready])))
             done = [r for r, line in out if line.split()[0] in ("LAUNCHED", "PROMPT")]
             head += f"; launched {' '.join(done)}" if done else "; nothing ready"
             extra += [line for _, line in out if not line.startswith("LAUNCHED")]
@@ -2005,7 +2008,7 @@ def record_landings(p, gh, force=False, finished_only=False):
         m.update(status="done", phase="land", landedSha=sha,
                  shippedAt=datetime.fromtimestamp(at).strftime("%Y-%m-%d") if at else datetime.now().strftime("%Y-%m-%d"))
         m.pop("needsYou", None)
-        if p.active().get("milestone") == m["id"]:
+        if p.active().get("milestone") in (m["id"], ref_of(p.data, m)):
             p.own()["active"] = None
         lines.append(f"LANDED {m['id']} {sha[:7]} {m['shippedAt']}; commits for {len(filled)} stories from trailers")
         a = m.get("asana") or {}
