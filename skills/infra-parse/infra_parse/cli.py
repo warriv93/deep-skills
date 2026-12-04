@@ -13,7 +13,7 @@ def main(argv=None) -> int:
     head = graph.build(args.repo, Vars.from_patterns(args.repo, args.vars))
     base = _base(args) if args.base else None
     diffed = graph.diff(base, head)
-    print(EMITS[args.emit](diffed, base is None))
+    print(EMITS[args.emit](diffed, args))
     return 0
 
 
@@ -34,21 +34,21 @@ def _base(args):
         shutil.rmtree(tree, ignore_errors=True)
 
 
-def _changed(diffed, no_base):
+def _changed(diffed, args):
     found = flow_change.changes(diffed)
     return "\n".join(c.line() for c in found) if found else "NO-FLOW-CHANGE"
 
 
-def _mermaid(diffed, no_base):
+def _mermaid(diffed, args):
     return mermaid.to_markdown(diffed)
 
 
-def _schedule(diffed, no_base):
+def _schedule(diffed, args):
     return schedule.to_table(diffed.rules)
 
 
-def _card(diffed, no_base):
-    apps = sorted({n.attrs["app"] for n in diffed.nodes if n.kind == "profile"}) if no_base else None
+def _card(diffed, args):
+    apps = sorted({n.attrs["app"] for n in diffed.nodes if n.kind == "profile"}) if not args.base else None
     return json.dumps(card.to_card(diffed, holes.find(diffed), apps), indent=2, default=list)
 
 
