@@ -38,6 +38,7 @@ Also needs:
 
 - `git` and `gh`, logged in with push access to the repo.
 - The headless `playwright` MCP server (`mcp__playwright__*`) for screenshots, or the repo's own Playwright/e2e setup, which the skill uses when it has one.
+- `infra-parse` (this repo), optional: when the diff changes workflow, deploy, skaffold or Dockerfile files and the path to PROD changes, its Mermaid before and after diagrams and schedule table go under `## Flow`, below the domain stories. Without it that part is skipped and the report says so.
 - `/run` or a project skill that launches the app, when present; otherwise the run recipe comes from the README, `docs/`, launch configs and `package.json` scripts.
 
 ## Scripts
