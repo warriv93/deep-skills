@@ -82,6 +82,7 @@ class Run(unittest.TestCase):
         hours.start()
         self.addCleanup(hours.stop)
         self.fake("gh", "echo 'no gh here' >&2; exit 1\n")
+        self.fake("caffeinate", f'echo "$@" > {self.tmp}/caffeinated\n')
         self.origin, self.main = os.path.join(self.tmp, "origin.git"), os.path.join(self.tmp, "core")
         git(self.tmp, "init", "-q", "--bare", "-b", "master", self.origin)
         git(self.tmp, "clone", "-q", self.origin, self.main)
@@ -1316,6 +1317,30 @@ class Ownership(Run):
         with open(os.path.join(self.run_dir, "podium", "requests.jsonl")) as f:
             queued = [json.loads(l) for l in f]
         self.assertEqual([(r["action"], r["story"], r["note"]) for r in queued], [("asana-complete", "M1", "42")])
+
+    def caffeinated(self, mode):
+        """caffeinate's arguments when a tick runs on macOS with the user `mode`, or None when it doesn't start."""
+        human.set_toggle(mode)
+        with unittest.mock.patch.object(sys, "platform", "darwin"):
+            self.ticked()
+        marker = os.path.join(self.tmp, "caffeinated")
+        for _ in range(50):
+            if os.path.exists(marker) and os.path.getsize(marker):
+                with open(marker) as f:
+                    return f.read().split()
+            time.sleep(0.05)
+        return None
+
+    def test_a_tick_keeps_the_mac_awake_while_the_user_is_away_and_a_milestone_works(self):
+        self.assertEqual(self.caffeinated("unavailable")[:3], ["-i", "-t", "600"])
+
+    def test_a_tick_lets_the_mac_sleep_while_the_user_is_available(self):
+        self.assertIsNone(self.caffeinated("available"))
+
+    def test_a_tick_lets_the_mac_sleep_when_no_milestone_works(self):
+        self.data["epics"][0]["milestones"][0]["status"] = "done"
+        self.write()
+        self.assertIsNone(self.caffeinated("unavailable"))
 
     def test_a_tick_leaves_a_milestone_with_a_story_still_to_do(self):
         self.land_on_origin()

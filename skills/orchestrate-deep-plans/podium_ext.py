@@ -2082,9 +2082,25 @@ def refresh_open_prs(p):
     return out, gh
 
 
+AWAKE_FOR = 600
+
+
+def keep_awake(p):
+    """While the user isn't available and a milestone is working, hold off macOS idle sleep until a tick past the next
+    has passed or this server exits, so an unattended night isn't cut into dark-wake slices. A lid closed on battery
+    still sleeps."""
+    exe = sys.platform == "darwin" and shutil.which("caffeinate")
+    if not exe or human.availability()["mode"] == "available":
+        return
+    if any(m.get("status") == "working" for m in p.milestones()):
+        subprocess.Popen([exe, "-i", "-t", str(AWAKE_FOR), "-w", str(os.getpid())], stdin=subprocess.DEVNULL,
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+
+
 def on_tick(p):
-    """The Podium server's call every few minutes: re-read open milestones' PRs and record each finished milestone
-    that landed."""
+    """The Podium server's call every few minutes: keep the Mac awake for an unattended run, re-read open milestones'
+    PRs and record each finished milestone that landed."""
+    keep_awake(p)
     out, gh = refresh_open_prs(p)
     return out + record_landings(p, gh, finished_only=True)
 
