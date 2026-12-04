@@ -79,6 +79,21 @@ class FlowChange(unittest.TestCase):
         # Then
         self.assertEqual([flow_change.FlowChange("schedule", "automation:shop-pipeline/nightly-promotion")], found)
 
+    def test_a_job_gaining_a_protected_environment(self):
+        # Given
+        with tempfile.TemporaryDirectory() as tmp:
+            base, head = Path(tmp) / "base", Path(tmp) / "head"
+            shutil.copytree(FIXTURES / "rename-only" / "base", base)
+            shutil.copytree(base, head)
+            workflow = head / ".github/workflows/ship.yml"
+            workflow.write_text(workflow.read_text().replace("    needs: test\n", "    needs: test\n    environment: prod\n"))
+
+            # When
+            found = flow_change.changes(graph.diff(built(base), built(head)))
+
+        # Then
+        self.assertEqual([flow_change.FlowChange("job-graph", "workflow:ship.yml")], found)
+
     def test_lines(self):
         self.assertEqual("FLOW-CHANGED schedule automation:a/b", flow_change.FlowChange("schedule", "automation:a/b").line())
 

@@ -2,7 +2,7 @@ from dataclasses import dataclass
 
 from .graph import step_pairs
 
-JOB_KEYS = ("needs", "if", "strategy", "permissions", "uses", "with")
+JOB_KEYS = ("needs", "if", "strategy", "permissions", "uses", "with", "environment")
 WORKFLOW_KEYS = ("permissions", "concurrency")
 STEP_COSMETIC = {"name", "run"}
 GUARD_KEYS = ("selector", "selectors", "suspended")

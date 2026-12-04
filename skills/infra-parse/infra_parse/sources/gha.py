@@ -66,6 +66,7 @@ def _workflow(repo, path, doc, nodes, edges):
             "uses": job.get("uses"),
             "with": job.get("with"),
             "runs-on": job.get("runs-on"),
+            "environment": job.get("environment"),
             "steps": list(job.get("steps") or []),
         }))
         if not needs:
