@@ -65,6 +65,8 @@ def _node(node, placed, texts):
            "in": SIDE[node.status], "mod": node.status == "changed", "ext": node.ext}
     if group:
         out["group"] = group
+    if node.title_on("before") != node.title:
+        out["tb"] = node.title_on("before")
     for key, value in (("steps", _steps(node)), ("changes", _changes(node)), ("excerpt", _excerpt(node, texts))):
         if value:
             out[key] = value

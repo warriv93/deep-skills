@@ -85,6 +85,18 @@ class Card(unittest.TestCase):
         self.assertIn(["2. target-demo", "changed"], card["path"]["a"])
         self.assertEqual("fire", card["schedule"]["rules"][0]["kind"])
 
+    def test_a_node_renamed_between_sides_carries_its_before_title(self):
+        # Given
+        card = card_of(FIXTURES / "app-a")
+
+        # When
+        stage = next(n for n in view(card, "flow")["nodes"] if n["t"] == "2. target-demo")
+        unchanged = [n for n in view(card, "flow")["nodes"] if n["in"] == "both" and not n["mod"]]
+
+        # Then
+        self.assertEqual("2. target-prod", stage["tb"])
+        self.assertTrue(all("tb" not in n for n in unchanged))
+
     def test_schedule_grid_per_side(self):
         # Given
         schedule = card_of(FIXTURES / "app-a")["schedule"]
