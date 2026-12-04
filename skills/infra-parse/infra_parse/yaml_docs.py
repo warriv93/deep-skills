@@ -8,6 +8,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "vendor"))
 
 import yaml  # noqa: E402
 
+from .snapshot import listed_files  # noqa: E402
+
 BOOL = "tag:yaml.org,2002:bool"
 TIMESTAMP = "tag:yaml.org,2002:timestamp"
 INT = "tag:yaml.org,2002:int"
@@ -62,11 +64,24 @@ def listing(repo):
 
 
 def walk(repo):
+    listed = listed_files(repo)
+    if listed is None:
+        return _walked(repo)
+    return (name for name in listed if not SKIPPED_DIRS & set(name.split("/")[:-1]) and _plain_file(repo, name))
+
+
+def _walked(repo):
     for root, dirs, names in os.walk(repo):
         dirs[:] = sorted(d for d in dirs if d not in SKIPPED_DIRS)
         base = Path(root).relative_to(repo).as_posix()
         for name in sorted(names):
-            yield name if base == "." else "%s/%s" % (base, name)
+            if not os.path.islink(os.path.join(root, name)):
+                yield name if base == "." else "%s/%s" % (base, name)
+
+
+def _plain_file(repo, name):
+    path = os.path.join(repo, name)
+    return os.path.isfile(path) and not os.path.islink(path)
 
 
 def glob_regex(pattern):

@@ -12,6 +12,8 @@ from .vars import Vars
 def main(argv=None) -> int:
     parser = _parser()
     args = parser.parse_args(argv)
+    if not Path(args.repo).is_dir():
+        parser.error("%s is not a directory" % args.repo)
     if args.base is not None:
         try:
             args.base = snapshot.merge_base(args.repo, args.base)

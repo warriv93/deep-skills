@@ -227,6 +227,60 @@ class Snapshot(unittest.TestCase):
                     self.assertEqual(2, raised.exception.code)
 
 
+class Listing(unittest.TestCase):
+    def test_ignored_files_are_not_read(self):
+        # Given
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = repo_with(tmp, {".gitignore": "scratch/\n", **SHIP})
+            (repo / "scratch").mkdir()
+            (repo / "scratch/pipeline.yaml").write_text(PIPELINE)
+            (repo / "untracked.yaml").write_text(PIPELINE.replace("scratch-pipeline", "draft-pipeline"))
+
+            # When
+            nodes = {n.id for n in graph.build(repo, Vars.empty()).nodes}
+
+        # Then
+        self.assertNotIn("pipeline:scratch-pipeline", nodes)
+        self.assertIn("pipeline:draft-pipeline", nodes)
+
+    def test_symlinked_files_are_not_followed_on_either_side(self):
+        # Given
+        with tempfile.TemporaryDirectory() as tmp:
+            outside = Path(tmp) / "outside.yaml"
+            outside.write_text(PIPELINE)
+            repo = repo_with(tmp, SHIP)
+            (repo / "linked.yaml").symlink_to(outside)
+            git(repo, "add", "linked.yaml")
+            git(repo, "commit", "-qm", "link")
+
+            # When
+            head = {n.id for n in graph.build(repo, Vars.empty()).nodes}
+            tree = snapshot.base_tree(repo, "HEAD")
+            try:
+                base = {n.id for n in graph.build(tree, Vars.empty()).nodes}
+            finally:
+                shutil.rmtree(tree)
+
+        # Then
+        self.assertNotIn("pipeline:scratch-pipeline", head)
+        self.assertNotIn("pipeline:scratch-pipeline", base)
+        self.assertIn("workflow:ship.yml", base)
+
+    def test_a_repo_that_is_no_directory_is_a_usage_error(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "file").write_text("")
+            for repo in (Path(tmp) / "missing", Path(tmp) / "file"):
+                with self.subTest(repo=repo), contextlib.redirect_stderr(io.StringIO()):
+                    with self.assertRaises(SystemExit) as raised:
+                        emit(repo, "--emit", "changed")
+                    self.assertEqual(2, raised.exception.code)
+
+
+PIPELINE = """apiVersion: deploy.cloud.google.com/v1
+kind: DeliveryPipeline
+metadata:
+  name: scratch-pipeline
+"""
 SHIP = {".github/workflows/ship.yml": (FIXTURES / "rename-only/base/.github/workflows/ship.yml").read_text()}
 
 

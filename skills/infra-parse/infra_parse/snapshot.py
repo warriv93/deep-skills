@@ -28,6 +28,7 @@ def base_tree(repo, commit) -> Path:
     except BaseException:
         shutil.rmtree(target, ignore_errors=True)
         raise
+    _TREES.add(str(target))
     return target
 
 
@@ -39,6 +40,16 @@ def _drop_links(root):
                 os.unlink(path)
 
 
+def listed_files(repo):
+    if str(repo) in _TREES:
+        return None
+    listed = subprocess.run(["git", "-C", str(repo), "ls-files", "-co", "--exclude-standard", "-z"],
+                            capture_output=True)
+    if listed.returncode != 0:
+        return None
+    return sorted({name for name in listed.stdout.decode("utf-8", "surrogateescape").split("\0") if name})
+
+
 def show(repo, commit, path):
     shown = subprocess.run(["git", "-C", str(repo), "show", "%s:%s" % (commit, path)], capture_output=True, text=True)
     return shown.stdout if shown.returncode == 0 else None
@@ -48,3 +59,6 @@ def _git(repo, *argv):
     done = subprocess.run(["git", "-C", str(repo)] + list(argv), capture_output=True, text=True)
     return done.stdout.strip() if done.returncode == 0 and done.stdout.strip() else None
 
+
+
+_TREES = set()
