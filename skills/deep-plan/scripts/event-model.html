@@ -1,0 +1,233 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Event model</title>
+<style>
+  body { font: 15px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; color: #1f2328; background: #fff; margin: 0; }
+  main { width: 92%; max-width: 1500px; margin: 0 auto; padding: 20px 0 80px; }
+  h1 { font-size: 22px; margin: 0 0 4px; }
+  .sub { color: #59636e; font-size: 14px; margin-bottom: 12px; }
+  code { font: 12.5px ui-monospace, SFMono-Regular, monospace; background: #f6f8fa; border-radius: 4px; padding: 0 4px; }
+  .pwrap { overflow-x: auto; border: 1px solid #d1d9e0; border-radius: 10px; background: #fff; margin: 8px 0; }
+  .pwrap svg { display: block; width: 100%; height: auto; }
+  .plegend { font-size: 13px; color: #59636e; margin: 6px 0 12px; }
+  .em-title { font-size: 12px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: #59636e; margin: 14px 0 4px; }
+  .em-title.new { color: #1a7f37; }
+  .em-slice { cursor: pointer; } .em-slice [data-part] { cursor: pointer; }
+  .em-slice:hover > rect:first-child { stroke: #0969da; }
+  .em-slice [data-part]:hover > rect { stroke: #0969da; stroke-width: 2; }
+  .specs { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 12px; margin-top: 12px; }
+  .spec { border: 1px solid #d1d9e0; border-radius: 10px; padding: 10px 12px; font-size: 13.5px; min-width: 0; overflow-wrap: anywhere; }
+  .spec h4 { margin: 0 0 4px; font-size: 14px; }
+  .case { cursor: pointer; border-radius: 6px; padding: 0 4px; margin: 0 -4px; } .case:hover { background: #f6f8fa; }
+  .gwt { display: grid; grid-template-columns: 52px 1fr; gap: 2px 8px; margin: 8px 0 0; }
+  .gwt b { color: #59636e; font-weight: 600; font-size: 12px; text-transform: uppercase; padding-top: 2px; }
+  .pin { font-size: 12.5px; color: #59636e; border-bottom: 1px solid #eef1f4; padding: 4px 0 8px; }
+  .case:last-child .pin { border-bottom: 0; }
+  .dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 6px; background: #1a7f37; }
+  .dot.no { background: #d1242f; }
+  .st { display: inline-block; border-radius: 4px; padding: 0 6px; font-size: 12.5px; font-weight: 600; }
+  .st.cmd { background: #ddf4ff; color: #0550ae; } .st.ev { background: #fff1e5; color: #953800; } .st.rm { background: #dafbe1; color: #116329; }
+  .holes { margin-top: 14px; border: 1px dashed #d4a72c; background: #fffbe6; border-radius: 10px; padding: 10px 14px; font-size: 14px; }
+  .holes ul { margin: 6px 0 0; padding-left: 18px; } .holes li { cursor: pointer; }
+  .count { display: inline-block; min-width: 18px; border-radius: 9px; background: #0969da; color: #fff; font-size: 11px; font-weight: 700; text-align: center; margin-left: 6px; padding: 0 5px; }
+  #notes { margin-top: 24px; border-top: 1px solid #d1d9e0; padding-top: 10px; }
+  #notes h2 { font-size: 16px; display: flex; gap: 10px; align-items: center; margin: 0 0 8px; }
+  #status { font-size: 13px; font-weight: 400; color: #59636e; }
+  #status.bad { color: #d1242f; } #status.ok { color: #1a7f37; }
+  .note { border: 1px solid #d1d9e0; border-radius: 8px; padding: 8px 12px; margin: 6px 0; font-size: 14px; display: grid; grid-template-columns: 1fr auto; gap: 4px 10px; }
+  .note.answered { background: #f6f8fa; color: #59636e; }
+  .note .on { font: 12px ui-monospace, monospace; color: #0969da; cursor: pointer; }
+  .note .reply { grid-column: 1 / -1; border-left: 3px solid #4ac26b; padding-left: 8px; font-size: 13.5px; }
+  .note button, #editor button, #fallback button { font: 12px -apple-system, sans-serif; border: 1px solid #d1d9e0; background: #fff; border-radius: 6px; padding: 3px 9px; cursor: pointer; }
+  #editor { position: fixed; z-index: 10; width: 360px; background: #fff; border: 1px solid #d1d9e0; border-radius: 10px; box-shadow: 0 8px 24px rgba(31, 35, 40, .2); padding: 10px 12px; }
+  #editor .on { font: 12px ui-monospace, monospace; color: #0969da; margin-bottom: 6px; }
+  #editor textarea { width: 100%; box-sizing: border-box; height: 90px; font: 14px -apple-system, sans-serif; border: 1px solid #d1d9e0; border-radius: 6px; padding: 6px; }
+  #editor .row { display: flex; justify-content: flex-end; gap: 6px; margin-top: 6px; } #editor .save { background: #1f883d; color: #fff; border-color: #1f883d; }
+  #fallback { border: 1px solid #d4a72c; background: #fffbe6; border-radius: 10px; padding: 10px 12px; margin-top: 10px; font-size: 13.5px; }
+  #fallback textarea { width: 100%; box-sizing: border-box; height: 120px; font: 12px ui-monospace, monospace; margin-top: 6px; }
+  .flash { animation: flash 1.2s; } @keyframes flash { from { box-shadow: 0 0 0 4px #54aeff; } to { box-shadow: none; } }
+</style>
+<main id="page"></main>
+<div id="editor" hidden><div class="on"></div><textarea placeholder="What should change here?"></textarea>
+  <div class="row"><button class="cancel">Cancel</button><button class="save">Add note</button></div></div>
+<script>
+const MODEL = __MODEL__;
+let NOTES = __NOTES__;
+const NOTES_FILE = __NOTES_FILE__;
+
+const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const inline = t => esc(t).replace(/`([^`]+)`/g, "<code>$1</code>").replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>");
+
+function breakWord(word, max) {
+  const parts = [];
+  while (word.length > max) {
+    let cut = max;
+    for (let i = max; i >= Math.ceil(max / 2); i--)
+      if (/[/_.\-]/.test(word[i - 1]) || /[a-z][A-Z]/.test(word.slice(i - 1, i + 1))) { cut = i; break; }
+    parts.push(word.slice(0, cut));
+    word = word.slice(cut);
+  }
+  return [...parts, word];
+}
+function wrapText(text, max, lines = 2) {
+  const out = [];
+  for (const word of String(text ?? "").split(/\s+/).filter(Boolean).flatMap(w => breakWord(w, max))) {
+    const last = out.length - 1;
+    if (last >= 0 && (out[last] + " " + word).length <= max) out[last] += " " + word;
+    else out.push(word);
+  }
+  if (out.length > lines) { out.length = lines; out[lines - 1] = out[lines - 1].slice(0, max - 1) + "…"; }
+  return out;
+}
+const svgLines = (x, y, text, max, attrs = "", lines = 2) => {
+  const parts = wrapText(text, max, lines), top = y - (parts.length - 1) * 8;
+  const anchor = attrs.includes("text-anchor") ? "" : 'text-anchor="middle" ';
+  return parts.map((p, i) => `<text x="${x}" y="${top + i * 16}" ${anchor}${attrs}>${esc(p)}</text>`).join("");
+};
+const ARROW = (id, color) => `<defs><marker id="${id}" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="${color}"/></marker></defs>`;
+const svg = (w, h, body) => `<div class="pwrap"><svg viewBox="0 0 ${w} ${h}" style="min-width:${Math.min(w, 720)}px;max-width:${Math.round(w * 1.3)}px" role="img"><g font-family="-apple-system, BlinkMacSystemFont, sans-serif" font-size="12.5">${body}</g></svg></div>`;
+
+const open = () => NOTES.notes.filter(n => !n.reply);
+const countOn = prefix => open().filter(n => n.on === prefix || n.on.startsWith(prefix + "/")).length;
+const badge = n => n ? `<span class="count">${n}</span>` : "";
+
+function eventModel(m) {
+  const lanes = [...(m.lanes || []), "Commands · views", `Events · ${m.stream || ""}`];
+  const LH = 92, TOP = 24, X0 = 160, W = 360, H = TOP + lanes.length * LH, A = lanes.length - 2, NH = 35, SH = 33;
+  const laneMid = name => { const i = lanes.indexOf(name); return TOP + (i < 0 ? 0 : i) * LH + LH / 2; };
+  const cmdY = TOP + A * LH + LH / 2, evY = TOP + (A + 1) * LH + LH / 2;
+  const old = m.slices.filter(s => !s.new), fresh = m.slices.filter(s => s.new);
+  const PER_ROW = 3, VW = X0 + W * Math.min(PER_ROW, Math.max(old.length, fresh.length, 1));
+  const rows = list => Array.from({ length: Math.ceil(list.length / PER_ROW) }, (_, i) => list.slice(i * PER_ROW, (i + 1) * PER_ROW));
+  const stack = (x, y, blocks) => {
+    const all = blocks.flatMap(([text, max, lines, attrs, step]) => wrapText(text, max, lines).map(t => [t, attrs, step]));
+    let at = y + 4 - (all.reduce((h, [, , step]) => h + step, 0) - all[0][2]) / 2;
+    return all.map(([t, attrs, step], i) => { if (i) at += step; return `<text x="${x}" y="${at}" text-anchor="middle" ${attrs}>${esc(t)}</text>`; }).join("");
+  };
+  const part = (name, body) => `<g data-part="${name}">${body}</g>`;
+  const note = (x, y, look, a, b) => `<rect x="${x - 66}" y="${y - NH}" width="132" height="${NH * 2}" rx="4" ${look}/>`
+    + stack(x, y, [[a, 18, b ? 2 : 4, 'font-weight="600"', 15], ...(b ? [[b, 24, 2, 'font-size="10.5" fill="#59636e"', 13]] : [])]);
+  const screen = (x, y, lines) => `<rect x="${x - 64}" y="${y - SH}" width="128" height="${SH * 2}" rx="6" fill="#f6f8fa" stroke="#8c959f" stroke-dasharray="3 3"/>`
+    + ((lines || []).length ? stack(x, y, lines.slice(0, 2).map((t, i, all) => [t, 18, all.length > 1 ? 2 : 4, 'font-size="12" fill="#424a53"', 15])) : "");
+  const arr = (x1, y1, x2, y2) => `<path d="M${x1} ${y1}L${x2} ${y2}" stroke="#8c959f" stroke-width="1.25" fill="none" marker-end="url(#em-a)" pointer-events="none"/>`;
+  const row = list => {
+    let g = ARROW("em-a", "#8c959f");
+    lanes.forEach((n, i) => { g += `<rect x="0" y="${TOP + i * LH}" width="${VW}" height="${LH}" fill="${i % 2 ? "#fbfcfd" : "#fff"}"/>` + svgLines(12, TOP + i * LH + LH / 2 + 4, n, 22, 'font-size="11" fill="#59636e" font-weight="600" text-anchor="start"', 3); });
+    list.forEach((s, i) => {
+      const b = X0 + i * W, xw = b + 72, xc = b + 140, xe = b + 214, xr = b + 288, notes = countOn(s.id);
+      const look = s.new ? { cmd: 'fill="#ddf4ff" stroke="#54aeff"', ev: 'fill="#fff1e5" stroke="#fb8f44"', rm: 'fill="#dafbe1" stroke="#4ac26b"' }
+        : { cmd: 'fill="#f6f8fa" stroke="#d1d9e0"', ev: 'fill="#f6f8fa" stroke="#d1d9e0"', rm: 'fill="#f6f8fa" stroke="#d1d9e0"' };
+      g += `<g class="em-slice" data-slice="${esc(s.id)}"><rect x="${b + 4}" y="2" width="${W - 8}" height="${H - 4}" rx="8" fill="transparent" stroke="${s.new ? "#1a7f37" : "#eaeef2"}" stroke-dasharray="${s.new ? "6 4" : ""}"/>`
+        + svgLines(b + 16, 17, `${s.id} · ${s.title}`, 40, `font-size="11" font-weight="700" fill="${s.new ? "#1a7f37" : "#8c959f"}" text-anchor="start"`, 1)
+        + (notes ? `<circle cx="${b + W - 20}" cy="14" r="9" fill="#0969da"/><text x="${b + W - 20}" y="18" text-anchor="middle" font-size="11" font-weight="700" fill="#fff">${notes}</text>` : "");
+      if (s.screen) { const y = laneMid(s.screen.lane); g += part("screen", screen(xw, y, s.screen.lines)); if (s.command) g += arr(xw, y + SH, xc - 20, cmdY - NH); }
+      if (s.command) g += part("command", note(xc, cmdY, look.cmd, s.command)) + (s.event ? arr(xc + 10, cmdY + NH, xe - 20, evY - NH) : s.view ? arr(xc + 66, cmdY, xr - 66, cmdY) : "");
+      if (s.event) g += part("event", note(xe, evY, look.ev, s.event)) + (s.view ? arr(xe + 20, evY - NH, xr - 10, cmdY + NH) : "");
+      if (s.view) g += part("view", note(xr, cmdY, look.rm, s.view, s.viewNote));
+      if (s.outcome) { const y = laneMid(s.outcome.lane); g += part("outcome", screen(xr, y, s.outcome.lines)); if (s.view) g += arr(xr, cmdY - NH, xr, y + SH); }
+      g += "</g>";
+    });
+    return svg(VW, H, g);
+  };
+  const names = [...new Set(m.slices.flatMap(s => [[s.command, "cmd"], [s.event, "ev"], [s.view, "rm"]]).filter(([n]) => n).map(JSON.stringify))].map(JSON.parse)
+    .sort((a, b) => b[0].length - a[0].length);
+  const md = t => names.reduce((h, [n, k]) => h.split(esc(n)).join(`<span class="st ${k}">${esc(n)}</span>`), inline(t));
+  const specs = (m.specs || []).map(sp => `<div class="spec" data-slice="${esc(sp.slice)}"><h4>${esc(sp.slice)} · ${esc(sp.title || "")}${badge(countOn(`${sp.slice}/spec`))}</h4>${(sp.cases || []).map((c, i) => `
+    <div class="case" data-on="${esc(sp.slice)}/spec${i + 1}"><div class="gwt"><b>Given</b><span>${md(c.given)}</span><b>When</b><span>${md(c.when)}</span><b>Then</b><span>${md(c.then)}</span></div>
+    <div class="pin"><span class="dot ${c.pin ? "" : "no"}"></span>${c.pin ? md(c.pin) : "no test"}</div></div>`).join("")}</div>`).join("");
+  return `${old.length ? `<div class="em-title">Exists today</div>${rows(old).map(row).join("")}` : ""}
+    <div class="em-title new">New in this plan</div>${rows(fresh).map(row).join("")}
+    <div class="plegend"><span class="st cmd">command</span> <span class="st ev">event</span> <span class="st rm">read model</span> · grey exists today · click a slice, a box, a spec case or a hole to add a note</div>
+    ${specs ? `<div class="specs">${specs}</div>` : ""}
+    ${m.holes?.length ? `<div class="holes"><b>Holes the model shows</b>${badge(countOn("hole"))}<ul>${m.holes.map((h, i) => `<li data-on="hole/${i + 1}">${md(h)}</li>`).join("")}</ul></div>` : ""}`;
+}
+
+function notesList() {
+  const list = NOTES.notes.map(n => `<div class="note ${n.reply ? "answered" : ""}"><div><span class="on" data-goto="${esc(n.on)}">${esc(n.on)}</span> ${esc(n.text)}</div>
+    <div>${n.reply ? "" : `<button data-drop="${esc(n.id)}">Delete</button>`}</div>${n.reply ? `<div class="reply">${inline(n.reply)}</div>` : ""}</div>`).join("");
+  return `<div id="notes"><h2>Notes <span id="status"></span></h2>${list || '<div class="sub">No notes yet.</div>'}<div id="fallback" hidden></div></div>`;
+}
+
+function render(status) {
+  document.title = `Event model · ${MODEL.title || ""}`;
+  document.getElementById("page").innerHTML = `<h1>${esc(MODEL.title || "Event model")}</h1>
+    <div class="sub">${inline(MODEL.summary || "")} Notes go to <code>${esc(NOTES_FILE)}</code>.</div>${eventModel(MODEL)}${notesList()}`;
+  if (status) setStatus(...status);
+}
+
+function setStatus(text, kind) {
+  const el = document.getElementById("status");
+  el.textContent = text;
+  el.className = kind || "";
+}
+
+async function save() {
+  const body = JSON.stringify(NOTES, null, 1) + "\n";
+  try {
+    const r = await fetch("notes", { method: "POST", headers: { "Content-Type": "application/json" }, body });
+    if (!r.ok) throw new Error(r.status);
+    render([`saved to ${NOTES_FILE}`, "ok"]);
+  } catch {
+    render([`not saved: this page isn't served by event-model.py serve`, "bad"]);
+    offline(body);
+  }
+}
+
+function offline(body) {
+  const box = document.getElementById("fallback");
+  box.hidden = false;
+  box.innerHTML = `Save these notes as <code>${esc(NOTES_FILE)}</code> beside the model, or paste them to the planner.
+    <button id="dl">Download</button><textarea readonly>${esc(body)}</textarea>`;
+  document.getElementById("dl").onclick = () => {
+    const a = Object.assign(document.createElement("a"), { href: URL.createObjectURL(new Blob([body], { type: "application/json" })), download: NOTES_FILE.split("/").pop() });
+    a.click();
+  };
+}
+
+const editor = document.getElementById("editor");
+let target = null;
+function edit(on, e) {
+  target = on;
+  editor.querySelector(".on").textContent = on;
+  editor.hidden = false;
+  editor.style.left = Math.min(e.clientX, innerWidth - 380) + "px";
+  editor.style.top = Math.min(e.clientY + 8, innerHeight - 180) + "px";
+  editor.querySelector("textarea").value = "";
+  editor.querySelector("textarea").focus();
+}
+function addNote() {
+  const text = editor.querySelector("textarea").value.trim();
+  editor.hidden = true;
+  if (!text) return;
+  const ids = NOTES.notes.map(n => +String(n.id).replace(/\D/g, "") || 0);
+  NOTES.notes.push({ id: `n${Math.max(0, ...ids) + 1}`, on: target, text, at: new Date().toISOString() });
+  save();
+}
+
+editor.querySelector(".save").onclick = addNote;
+editor.querySelector(".cancel").onclick = () => { editor.hidden = true; };
+editor.querySelector("textarea").addEventListener("keydown", e => {
+  if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) addNote();
+  if (e.key === "Escape") editor.hidden = true;
+});
+
+document.addEventListener("click", e => {
+  if (editor.contains(e.target)) return;
+  const drop = e.target.closest("[data-drop]");
+  if (drop) { NOTES.notes = NOTES.notes.filter(n => n.id !== drop.dataset.drop); return save(); }
+  const go = e.target.closest("[data-goto]");
+  if (go) {
+    const el = document.querySelector(`[data-slice="${CSS.escape(go.dataset.goto.split("/")[0])}"]`);
+    el?.scrollIntoView({ block: "center", behavior: "smooth" });
+    return;
+  }
+  const on = e.target.closest("[data-on]");
+  if (on) return edit(on.dataset.on, e);
+  const slice = e.target.closest(".em-slice");
+  if (!slice) return;
+  const p = e.target.closest("[data-part]");
+  edit(p ? `${slice.dataset.slice}/${p.dataset.part}` : slice.dataset.slice, e);
+});
+
+render();
+</script>

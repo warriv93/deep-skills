@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Usage: tests/run.sh
-# Runs scripts/gates.sh, scripts/review-pack.sh, scripts/new-clones.sh and scripts/land.sh against throwaway fixture repos and asserts on its output lines.
+# Runs scripts/gates.sh, scripts/review-pack.sh, scripts/new-clones.sh, scripts/land.sh and scripts/event-model.py against throwaway fixture repos and asserts on its output lines.
 # Prints PASS/FAIL per assertion and exits non-zero on any FAIL.
 set -uo pipefail
 here="$(cd "$(dirname "$0")/.." && pwd)"
@@ -198,6 +198,47 @@ has   "land: lands a branch another worktree has checked out" '^LANDED main ' "$
 [ "$(git -C "$r" rev-parse feat)" = "$old" ] && pass "land: leaves a checked-out branch where it is" || fail "land: leaves a checked-out branch where it is"
 out="$("$L" "$r" nope 2>&1)"; rc=$?
 [ $rc = 2 ] && has "land: an unknown branch exits 2" 'no branch nope' "$out" || fail "land: an unknown branch exits 2 (got $rc)"
+
+E="$here/scripts/event-model.py"; e="$T/em"; mkdir -p "$e"
+cat > "$e/event-model.json" <<'J'
+{"title": "Reminders", "stream": "Session", "lanes": ["Driver"],
+ "slices": [{"id": "S0", "title": "Start", "command": "Start", "event": "Started"},
+            {"id": "S1", "title": "Ask </script>", "new": true, "screen": {"lane": "Driver", "lines": ["Toggle"]}, "command": "Ask", "event": "Asked", "view": "Pending"},
+            {"id": "S2", "title": "Send", "new": true, "command": "Send", "event": "Sent"}],
+ "specs": [{"slice": "S1", "title": "Ask", "cases": [{"given": "a", "when": "b", "then": "c", "pin": "AskTest"}, {"given": "a", "when": "b", "then": "d"}]}]}
+J
+out="$(python3 "$E" build "$e/event-model.json" 2>&1)"
+has   "event-model: build writes the page beside the model" "^BUILT $e/event-model.html$" "$out"
+hasnt "event-model: build leaves no placeholder" '__(MODEL|NOTES|NOTES_FILE)__' "$(cat "$e/event-model.html")"
+hasnt "event-model: a title can't close the script" 'Ask </script>' "$(cat "$e/event-model.html")"
+printf '## Phase 1: User Story 1 - Ask\n\n**Event model**: `S1`, S9\n' > "$e/tasks.md"
+out="$(python3 "$E" check "$e/event-model.json" "$e/tasks.md" 2>&1)"; rc=$?
+has   "event-model: check names a new slice no task section maps" '^MISSING slice S2$' "$out"
+hasnt "event-model: check skips slices that exist today" 'MISSING slice S0' "$out"
+has   "event-model: check names a spec case with no test" '^MISSING pin S1/spec2$' "$out"
+has   "event-model: check names a slice the model lacks" '^UNKNOWN slice S9$' "$out"
+[ $rc = 1 ] && pass "event-model: check exits 1 on a gap" || fail "event-model: check exits 1 on a gap (got $rc)"
+printf '**Event model:** S1\n**Event model:** S2\n' > "$e/slices.md"
+has   "event-model: check reads the field with its colon inside the bold" '^MISSING pin S1/spec2$' "$(python3 "$E" check "$e/event-model.json" "$e/slices.md" 2>&1)"
+hasnt "event-model: check maps a slice named with its colon inside the bold" 'MISSING slice' "$(python3 "$E" check "$e/event-model.json" "$e/slices.md" 2>&1)"
+printf '{"slices": [{"id": "S1", "title": "a", "screen": {"lane": "Nobody"}}, {"id": "S1", "title": "b"}], "specs": [{"slice": "S7"}]}' > "$e/bad.json"
+out="$(python3 "$E" build "$e/bad.json" 2>&1)"; rc=$?
+has   "event-model: an unknown lane is invalid" "^INVALID slice S1 screen: lane 'Nobody'" "$out"
+has   "event-model: a twice-used id is invalid" '^INVALID slice S1: id used twice$' "$out"
+has   "event-model: a spec on no slice is invalid" "^INVALID spec \?: slice 'S7'" "$out"
+[ $rc = 1 ] && pass "event-model: an invalid model exits 1" || fail "event-model: an invalid model exits 1 (got $rc)"
+python3 "$E" serve "$e/event-model.json" > "$e/serve.log" 2>&1 & spid=$!
+for _ in $(seq 1 50); do grep -q SERVING "$e/serve.log" 2>/dev/null && break; sleep 0.1; done
+url="$(sed -n 's/^SERVING \([^ ]*\).*/\1/p' "$e/serve.log")"
+curl -s -X POST -H 'Content-Type: application/json' -d '{"notes": [{"id": "n1", "on": "S1/event", "text": "split it"}]}' "${url}notes" >/dev/null
+has   "event-model: serve saves the page's notes beside the model" '"on": "S1/event"' "$(cat "$e/event-model-notes.json" 2>&1)"
+has   "event-model: serve inlines the saved notes on the next load" 'split it' "$(curl -s "$url")"
+printf '{"notes": [{"id": "n1", "on": "S1/event", "text": "split it", "reply": "split into S1 and S3"}]}' > "$e/event-model-notes.json"
+curl -s -X POST -d '{"notes": [{"id": "n1", "on": "S1/event", "text": "split it"}, {"id": "n2", "on": "S2", "text": "rename"}]}' "${url}notes" >/dev/null
+has   "event-model: a save keeps a reply written since the page loaded" '"reply": "split into S1 and S3"' "$(cat "$e/event-model-notes.json")"
+has   "event-model: a save adds the new note" '"id": "n2"' "$(cat "$e/event-model-notes.json")"
+has   "event-model: serve refuses notes without a list" '^400$' "$(curl -s -o /dev/null -w '%{http_code}' -X POST -d '{}' "${url}notes")"
+{ kill "$spid"; wait "$spid"; } 2>/dev/null
 
 echo
 [ "$fails" = 0 ] && echo "ALL PASS" || { echo "$fails FAILED"; exit 1; }

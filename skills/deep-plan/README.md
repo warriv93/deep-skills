@@ -9,6 +9,7 @@ Builds one feature end to end in an existing codebase: recon, a grilled spec, a 
 - Grills you through `AskUserQuestion` in proportion to the size, from 1-2 questions for a small change to a full `/grill-with-docs`, and waits for your sign-off on the Spec Brief.
 - For UI work, builds a throwaway clickable mock with each open UI question as a switchable alternative, serves it at `http://127.0.0.1:8766/mock/`, and waits for your sign-off.
 - Designs deep modules with `/codebase-design` into `architecture.md`, and pins the verification contract (test, typecheck, lint, format, build, e2e, plus longevity gates for new duplication, module boundaries and size where the repo is big enough) as `.deep-plan/contract.cmds` and runs it with one `scripts/gates.sh` call: a line per gate, the tail of each failing one.
+- Ends the architecture on an event model (actor lanes, commands, events and read models, slice by slice, with given/when/then cases and the test that will pin each), rendered by `scripts/event-model.py` as a local page where you click a slice or box to leave a note. It revises the architecture and the model from your notes until you sign off; each task slice then builds one model slice.
 - Writes `spec.md` and `tasks.md` in the slice format `podium breakdown` reads, then builds slice by slice with `/tdd`, one commit per green slice.
 - Runs `/deep-qa` as its quality gate after the slices (defects, spec, design and security), then a verification loop on `/deep-qa`'s running lenses: the contract, the real app through `/run`, accessibility and performance, with a fix loop. Three failed attempts on one failure, or two rounds of gate churn, stop the loop with a report.
 - Ends on a debrief (what landed, compromises, weak points, inputs needed, next steps) and asks: merge, iterate or park. Merge updates the docs and `CLAUDE.md`, closes the ledger and lands the branch on the base locally with `scripts/land.sh`: rebased in a temporary worktree, the contract green, the base fast-forwarded.
@@ -38,9 +39,9 @@ Skills it calls:
 - When present: `/wayfinder`, `/grill-with-docs` (`/grilling` and `/domain-modeling`), `/research`, `/prototype`, `frontend-design`, `dataviz`, `/codebase-design`, `/setup-pre-commit`, `git-guardrails-claude-code`, `/tdd`, `/run`, `/security-review`, `/diagnosing-bugs`.
 - `/create-deep-pr` when you ask for a PR.
 
-`tests/run.sh` checks `scripts/gates.sh` (the contract in one call) `scripts/review-pack.sh` (one filtered diff per file for reviewer subagents) `scripts/new-clones.sh` (the `dup` gate: jscpd failing only on clones the base branch lacks) and `scripts/land.sh` (the local merge) against throwaway repos.
+`tests/run.sh` checks `scripts/gates.sh` (the contract in one call) `scripts/review-pack.sh` (one filtered diff per file for reviewer subagents) `scripts/new-clones.sh` (the `dup` gate: jscpd failing only on clones the base branch lacks) `scripts/land.sh` (the local merge) and `scripts/event-model.py` (the event model's page, its notes server and its coverage check) against throwaway repos.
 
-Tools: `git` and `python3` (the mock server). Subagents are routed by job in [agent-models.md](agent-models.md): Haiku to search and check, Sonnet to build and draft, Opus to plan, review and diagnose, Fable only by escalation.
+Tools: `git` and `python3` (the mock and event-model servers). Subagents are routed by job in [agent-models.md](agent-models.md): Haiku to search and check, Sonnet to build and draft, Opus to plan, review and diagnose, Fable only by escalation.
 
 ## Working with the other deep skills
 

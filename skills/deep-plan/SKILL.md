@@ -22,6 +22,7 @@ The **ledger** is `.deep-plan/state.md`: current phase, one line per slice (`- [
 | `architecture.draft.md` | Phase 0, background (optional) |
 | `architecture.md` | Phase 1 |
 | `contract.cmds` | Phase 1: the pinned contract, one gate per line |
+| `event-model.json`, its `.html` page and `-notes.json` | Phase 1, last step: the event model and the user's notes on it |
 | `plan.html` | Phase 2: the page to decide from, with `plan-summary` installed |
 | `contract.logs/` | one log per gate, from every contract run (overwritten), and `gates.jsonl`, one line per gate run (appended) |
 | `findings-phase-3.md`, `findings-phase-4.md`, `findings-phase-4-review.md` | `/deep-qa` at that gate |
@@ -60,7 +61,7 @@ Run in order. On entering a phase, read its file (sibling of this `SKILL.md`):
 | Phase | File | Done when |
 | --- | --- | --- |
 | R, 0, 0.5 | [phase-0-grill.md](phase-0-grill.md) | Spec Brief (and mock, if UI) signed off by the user |
-| 1 | [phase-1-arch.md](phase-1-arch.md) | `architecture.md` written; the contract exits 0 |
+| 1 | [phase-1-arch.md](phase-1-arch.md) | `architecture.md` written; the contract exits 0; the event model signed off by the user |
 | 2 | [phase-2-sdd.md](phase-2-sdd.md) | `spec.md` + `tasks.md` on disk, `tasks.md` in the Tasks format |
 | 3 | [phase-3-exec.md](phase-3-exec.md) | every slice committed green; Phase 3 gate passed |
 | 4 | [phase-4-verify.md](phase-4-verify.md) | every success criterion passes, or loop budget spent and reported |

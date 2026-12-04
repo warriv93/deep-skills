@@ -13,7 +13,7 @@ Run `/codebase-design` to shape the feature into deep modules:
 - Built on `CONTEXT.md`, ADRs and the recon note's reuse list; view/state seams derived from the signed-off mock (UI work).
 - A mechanism an earlier milestone added to clear a review finding is reused here only when the user asks for it.
 
-Write the result to `.deep-plan/architecture.md`: modules, interfaces, seams, and which existing code each reuses. Phase 2 plans from this file.
+Write the result to `.deep-plan/architecture.md`: modules, interfaces, seams, and which existing code each reuses. Phase 2 plans from this file and the event model.
 
 **Names** are settled here: `architecture.md` names every new class and public method, each matched to its nearest existing counterpart in the repo and its suffix convention (a framework service class ends in `Service`; a plural noun reads as a collection). Flows that run side by side take one verb per step, the same on both sides, and each method name and role word (`Sender`, `Router`) means one thing. Done when no name is left to a slice: renaming after review costs a commit per stacked PR and can drop an approval.
 
@@ -33,4 +33,17 @@ Done when `gates.sh .` exits 0.
 
 Install `/setup-pre-commit` and `git-guardrails-claude-code` if the repo lacks them.
 
-Checkpoint.
+## Event model
+
+The architecture as the user meets it, step by step, corrected by the user before Phase 2 cuts a single slice. `<model>` is `.deep-plan/event-model.json`, or `event-model-<milestone>.json` where `.deep-plan/` holds planning files of several milestones.
+
+1. **Write `<model>`** from `architecture.md` and `spec-brief.md`:
+   - `title`, `summary`; `stream`, the event stream's name; `lanes`, the actors and screens, top to bottom.
+   - `slices`, left to right, one per user-visible step: `{id, title, new, screen?, command?, event?, view?, viewNote?, outcome?}`, with `screen` and `outcome` as `{lane, lines}`. A step that exists today is `new: false` (drawn grey) under its name in the code, from the recon note; each new command, event and view (read model) carries its name from `architecture.md`.
+   - `specs`, per new slice: `{slice, title, cases: [{given, when, then, pin}]}`, `pin` the test that will pin the case (`Class.method`), empty while none does.
+   - `holes`: what the model shows the architecture leaves open.
+2. **Render:** `python3 ~/.claude/skills/deep-plan/scripts/event-model.py build <model>` writes `<model>.html` beside it (`INVALID` lines name the schema errors to fix); then serve it detached, so it outlives a subagent: `nohup python3 ~/.claude/skills/deep-plan/scripts/event-model.py serve <model> > "${TMPDIR:-/tmp}/<slug>-event-model.log" 2>&1 &`. The `SERVING <url>` line in that log is a page that saves the user's notes to `<model>-notes.json`; while that URL answers, reuse it. Give the user that URL. Under `/orchestrate-deep-plans` also register the built page, `artifacts+={"phase":"architecture","name":"Event model","path":"<model>.html"}` with `path` from `.deep-plan/`, and give its Podium link: the Podium can't save notes, so a note made there shows as JSON for the user to paste into the chat. A mobile user gets a screenshot instead.
+3. **Iterate:** ask the user to click a slice, box, spec case or hole and leave a note. For each note without a `reply`: revise `architecture.md` and the model together, then set its `reply` in the notes file to what changed, or why nothing did. Rebuild, and ask the user to reload. Repeat until a round brings no new notes.
+4. **Sign-off gate** on the model. Done when the user signs off, every note has a `reply`, and each hole left is a non-goal in `spec-brief.md`.
+
+Checkpoint, with `<model>`, its page and notes among the phase's files.
