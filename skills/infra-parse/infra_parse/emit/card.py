@@ -177,12 +177,16 @@ def _topology(diffed, nodes):
         edges.extend(unit["edges"])
         for target, (host, objects) in unit["targets"].items():
             if host not in dict(lanes):
-                lanes.append((host, nodes[host].title))
+                lanes.append((host, _host_title(nodes[host])))
             for i in [target] + objects:
                 if i not in place:
                     ids.append(i)
                     place[i] = (host, target)
     return Sketch("topology", ids, edges, tuple(lanes), place)
+
+
+def _host_title(node):
+    return "%s %s" % ("Target" if node.kind == "target" else node.kind, node.title)
 
 
 def _units(diffed, nodes):

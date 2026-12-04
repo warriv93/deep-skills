@@ -135,6 +135,15 @@ class Card(unittest.TestCase):
         self.assertNotIn("app-b", flow_ids)
         self.assertNotIn("apps", card)
 
+    def test_topology_lanes_say_whether_they_are_a_cluster_or_a_target(self):
+        # Given
+        card = card_of(FIXTURES / "app-a")
+
+        # Then
+        lanes = {lane["id"]: lane["t"] for lane in view(card, "topology")["lanes"]}
+        self.assertEqual("cluster cluster-test", lanes["cluster:cluster-test"])
+        self.assertEqual("Target target-test", lanes["target:target-test"])
+
     def test_topology_groups_objects_under_their_target(self):
         # Given
         card = card_of(FIXTURES / "app-a")
