@@ -2,6 +2,7 @@ import argparse
 import json
 import shutil
 import sys
+from pathlib import Path
 
 from . import flow_change, graph, holes, snapshot
 from .emit import card, mermaid, schedule
@@ -49,7 +50,15 @@ def _schedule(diffed, args):
 
 def _card(diffed, args):
     apps = sorted({n.attrs["app"] for n in diffed.nodes if n.kind == "profile"}) if not args.base else None
-    return json.dumps(card.to_card(diffed, holes.find(diffed), apps), indent=2, default=list)
+    texts = _texts(args.repo, args.base) if args.base else None
+    return json.dumps(card.to_card(diffed, holes.find(diffed), graph.path_to_prod(diffed), apps, texts), indent=2, default=list)
+
+
+def _texts(repo, base):
+    def both(path):
+        head = Path(repo) / path
+        return snapshot.show(repo, base, path), head.read_text() if head.is_file() else None
+    return both
 
 
 EMITS = {"changed": _changed, "mermaid": _mermaid, "schedule": _schedule, "card": _card}

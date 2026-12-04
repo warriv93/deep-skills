@@ -28,6 +28,6 @@ Needs only `python3` (3.9+) and `git`; YAML comes from the PyYAML copy in `vendo
 | `changed` | One `FLOW-CHANGED <kind> <id>` line per change to the flow, `kind` one of `trigger`, `job-graph`, `stage`, `target`, `schedule`; or `NO-FLOW-CHANGE`. Exit 0 either way. A step rename or a `run:` edit alone is no flow change. |
 | `mermaid` | The Markdown for a PR's `## Flow`: the path to PROD as Mermaid, Before and After. |
 | `schedule` | A Markdown table of when PROD changes: cron triggers, timed promotions, rollout windows. Empty when no rule exists. |
-| `card` | JSON with `views`, `path`, `schedule`, `holes` (review questions found by rule), and `apps` when there is no `--base`. |
+| `card` | JSON with `views` (`flow`, one `workflow:<file>` per changed workflow, `topology`, each with `lanes`, `nodes` and `edges`; a node on one side only has `in` `before` or `after`, a changed one `mod` and its `changes`, and a node the diff touches an `excerpt` as `<path> <from>-<to> [L]`), `path` (the flow's steps `b`efore and `a`fter), `schedule` (time rules), `holes` (review questions found by rule), and `apps` when there is no `--base`. |
 
 Ids are stable across sides: `workflow:<file>`, `workflow:<file>/<job>`, `trigger:<file>/<event>`, `pipeline:<name>/stage<n>`, `target:<name>`, `automation:<name>`, `policy:<name>`, `k8s:<kind>/<namespace>/<name>`.

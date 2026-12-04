@@ -19,3 +19,8 @@ def base_tree(repo, ref) -> Path:
 def _inside(name):
     path = Path(name)
     return not path.is_absolute() and ".." not in path.parts
+
+
+def show(repo, ref, path):
+    shown = subprocess.run(["git", "-C", str(repo), "show", "%s:%s" % (ref, path)], capture_output=True, text=True)
+    return shown.stdout if shown.returncode == 0 else None
