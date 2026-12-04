@@ -73,6 +73,7 @@ Read code as targeted reads: Grep for what you need, then Read those lines with 
 Write code that speaks for itself. Never name the story, milestone or decision ids (like <id>, M2, D7), the brief, the spec or any planning file in code, comments, test names, identifiers, log messages or docs: readers of the code have none of them. Default to no comments; add one only for a non-obvious external constraint, a third-party workaround, or a reason the code can't show.
 Finish with the behaviour change as one commit on story/<id> after any tidy commits, each message ending with the trailer `Story: <id>`, log COMMITTED <HEAD sha>, and stop. Your final reply is one line: COMMITTED <sha>, or FAILED <why>.
 Stay on branch story/<id> and inside the brief's files in scope, except to extend or generalise shared code outside them instead of duplicating it: log each such file as NOTE out-of-scope <path>: <why>. Never push; the orchestrator merges.
+Sibling stories and the orchestrator's merges run their own servers on this machine. Stop a process only by its PID, and only one you started or whose working directory (`lsof -a -p <pid> -d cwd`) is inside your worktree; a pattern kill (`pkill -f`, `killall`) stops theirs too.
 ```
 
 ## Merge
