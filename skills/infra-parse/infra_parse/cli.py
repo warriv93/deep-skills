@@ -10,9 +10,15 @@ from .vars import Vars
 
 
 def main(argv=None) -> int:
-    args = _parser().parse_args(argv)
+    parser = _parser()
+    args = parser.parse_args(argv)
+    if args.base is not None:
+        try:
+            args.base = snapshot.merge_base(args.repo, args.base)
+        except ValueError as error:
+            parser.error(str(error))
     head = graph.build(args.repo, Vars.from_patterns(args.repo, args.vars))
-    base = _base(args) if args.base else None
+    base = _base(args) if args.base is not None else None
     diffed = graph.diff(base, head)
     print(EMITS[args.emit](diffed, args))
     return 0

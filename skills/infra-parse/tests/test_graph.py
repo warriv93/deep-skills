@@ -1,13 +1,16 @@
+import contextlib
+import io
 import shutil
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
 
-from infra_parse import graph, snapshot
+from infra_parse import cli, graph, snapshot
 from infra_parse.model import TimeRule
 from infra_parse.vars import Vars
 
-from .git_fixture import committed_repo
+from .git_fixture import committed_repo, repo_with
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
 PROPERTIES = "{app}/conf/{profile}/deploy.properties"
@@ -177,6 +180,66 @@ class Snapshot(unittest.TestCase):
             # Then
             self.assertIn("Run tests", (tree / ".github/workflows/ship.yml").read_text())
             self.assertEqual("name: edited\n", workflow.read_text())
+
+    def test_base_tree_keeps_export_ignored_files(self):
+        # Given
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = repo_with(tmp, {".gitattributes": ".github/** export-ignore\n", **SHIP})
+
+            # When
+            tree = snapshot.base_tree(repo, "HEAD")
+
+            # Then
+            try:
+                self.assertIn("Run tests", (tree / ".github/workflows/ship.yml").read_text())
+            finally:
+                shutil.rmtree(tree)
+
+    def test_base_is_where_the_branch_left_the_ref(self):
+        # Given
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = repo_with(tmp, SHIP)
+            git(repo, "branch", "-M", "main")
+            git(repo, "checkout", "-qb", "feature")
+            git(repo, "checkout", "-q", "main")
+            workflow = repo / ".github/workflows/ship.yml"
+            workflow.write_text(workflow.read_text().replace("needs: test", "needs: []"))
+            git(repo, "commit", "-qam", "main moves on")
+            git(repo, "checkout", "-q", "feature")
+
+            # When
+            code, out = emit(repo, "--base", "main", "--emit", "changed")
+
+        # Then
+        self.assertEqual((0, "NO-FLOW-CHANGE\n"), (code, out))
+
+    def test_a_base_that_is_an_option_or_no_commit_is_a_usage_error(self):
+        # Given
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = repo_with(tmp, SHIP)
+            for ref in ("--output=/tmp/x", "no-such-ref", "HEAD:.github"):
+                with self.subTest(ref=ref), contextlib.redirect_stderr(io.StringIO()):
+                    # When
+                    with self.assertRaises(SystemExit) as raised:
+                        emit(repo, "--base=%s" % ref, "--emit", "changed")
+
+                    # Then
+                    self.assertEqual(2, raised.exception.code)
+
+
+SHIP = {".github/workflows/ship.yml": (FIXTURES / "rename-only/base/.github/workflows/ship.yml").read_text()}
+
+
+def git(repo, *argv):
+    subprocess.run(["git", "-C", str(repo), "-c", "user.email=t@example.com", "-c", "user.name=t"] + list(argv),
+                   check=True)
+
+
+def emit(*argv):
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        code = cli.main([str(a) for a in argv])
+    return code, out.getvalue()
 
 
 if __name__ == "__main__":

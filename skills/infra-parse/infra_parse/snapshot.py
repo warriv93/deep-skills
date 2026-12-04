@@ -1,26 +1,50 @@
-import io
+import os
+import shutil
 import subprocess
-import tarfile
 import tempfile
 from pathlib import Path
 
 
-def base_tree(repo, ref) -> Path:
-    archive = subprocess.run(
-        ["git", "-C", str(repo), "archive", "--format=tar", ref],
-        capture_output=True, check=True,
-    ).stdout
+def merge_base(repo, ref) -> str:
+    if not ref or ref.startswith("-"):
+        raise ValueError("--base %r is not a ref" % ref)
+    commit = _git(repo, "rev-parse", "--verify", "--quiet", "--end-of-options", "%s^{commit}" % ref)
+    if commit is None:
+        raise ValueError("--base %r names no commit" % ref)
+    shared = _git(repo, "merge-base", commit, "HEAD")
+    if shared is None:
+        raise ValueError("--base %r shares no history with HEAD" % ref)
+    return shared
+
+
+def base_tree(repo, commit) -> Path:
     target = Path(tempfile.mkdtemp(prefix="infra-parse-base-"))
-    with tarfile.open(fileobj=io.BytesIO(archive)) as tar:
-        tar.extractall(target, members=[m for m in tar.getmembers() if _inside(m.name)])
+    try:
+        with tempfile.TemporaryDirectory(prefix="infra-parse-index-") as scratch:
+            env = {**os.environ, "GIT_INDEX_FILE": str(Path(scratch) / "index")}
+            for argv in (["read-tree", commit], ["checkout-index", "-a", "--prefix=%s/" % target]):
+                subprocess.run(["git", "-C", str(repo)] + argv, env=env, capture_output=True, check=True)
+        _drop_links(target)
+    except BaseException:
+        shutil.rmtree(target, ignore_errors=True)
+        raise
     return target
 
 
-def _inside(name):
-    path = Path(name)
-    return not path.is_absolute() and ".." not in path.parts
+def _drop_links(root):
+    for folder, dirs, names in os.walk(root):
+        for name in dirs + names:
+            path = os.path.join(folder, name)
+            if os.path.islink(path):
+                os.unlink(path)
 
 
-def show(repo, ref, path):
-    shown = subprocess.run(["git", "-C", str(repo), "show", "%s:%s" % (ref, path)], capture_output=True, text=True)
+def show(repo, commit, path):
+    shown = subprocess.run(["git", "-C", str(repo), "show", "%s:%s" % (commit, path)], capture_output=True, text=True)
     return shown.stdout if shown.returncode == 0 else None
+
+
+def _git(repo, *argv):
+    done = subprocess.run(["git", "-C", str(repo)] + list(argv), capture_output=True, text=True)
+    return done.stdout.strip() if done.returncode == 0 and done.stdout.strip() else None
+
