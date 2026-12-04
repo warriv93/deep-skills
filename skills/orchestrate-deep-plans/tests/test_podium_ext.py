@@ -256,6 +256,19 @@ class Merge(Run):
         self.assertEqual(self.milestone()["stories"][0]["status"], "working")
         self.assertNotIn("merged", [e["type"] for e in self.events()])
 
+    def test_a_story_whose_worktree_has_uncommitted_changes_is_refused_and_stays_unfinished(self):
+        tree = self.story_branch("S1")
+        commit(tree, "tidy.txt", "refactor: tidy\n\nStory: S1")
+        with open(os.path.join(tree, "feature.txt"), "w") as f:
+            f.write("unfinished")
+        self.podium("set", "S1", "status=working")
+        before = git(self.feature, "rev-parse", "HEAD")
+        self.assertEqual(self.podium("merge", "S1", "--land", code=6).splitlines(),
+                         [f"DIRTY S1 {tree}", "STOPPED S1 DIRTY", "PENDING -"])
+        self.assertEqual(git(self.feature, "rev-parse", "HEAD"), before)
+        self.assertEqual(self.milestone()["stories"][0]["status"], "working")
+        self.assertTrue(os.path.exists(os.path.join(tree, "feature.txt")))
+
     def test_a_conflict_aborts_the_merge_and_counts_it(self):
         commit(self.story_branch("S1"), "a.txt", "feat: one", text="story")
         commit(self.feature, "a.txt", "meanwhile", text="milestone")

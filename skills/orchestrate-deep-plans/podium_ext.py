@@ -352,7 +352,7 @@ def cmd_approve(p, args):
     print(f"APPROVED {len(picked)}")
 
 
-MERGE_RESULTS = {1: "CONTRACT-CHANGED", 2: "CONFLICT", 3: "RED", 4: "INSTALL-FAILED", 5: "EMPTY"}
+MERGE_RESULTS = {1: "CONTRACT-CHANGED", 2: "CONFLICT", 3: "RED", 4: "INSTALL-FAILED", 5: "EMPTY", 6: "DIRTY"}
 LAND_RESULTS = {1: "NOT-MERGED"}
 
 
@@ -381,13 +381,14 @@ def cmd_merge(p, args):
       MERGED <id> <n> commits; ready: <ids>   story done, every commit on story/<id> recorded, then
         OUT-OF-SCOPE <id> <path>: <why>        per `NOTE out-of-scope` line of the story's current attempt
       EMPTY <id>                               story/<id> has no commit beyond the milestone's branch; nothing merged
+      DIRTY <id> <worktree>                    story/<id>'s worktree has uncommitted changes; nothing merged
       CONFLICT <id> <n>                        rebase aborted; n = conflicts so far
       RED <id> <cmd> + the log's last 40 lines merge undone (reset --hard to the branch's tip before it)
       INSTALL-FAILED <id> <cmd> + the log's last 40 lines   quality.install failed; merge undone
       CONTRACT-CHANGED <digest> <repo>: <cmd>  not approved on this machine (`approve`); nothing merged
     Several ids, or --land, are a queue merged in order, each printing its line; --land runs `land` (--next passed on)
     on each MERGED before the next id. The first result other than MERGED stops the queue, which exits as that step did:
-      STOPPED <id> <EMPTY|CONFLICT|RED|INSTALL-FAILED|CONTRACT-CHANGED|NOT-MERGED|ERROR: <why>>
+      STOPPED <id> <EMPTY|DIRTY|CONFLICT|RED|INSTALL-FAILED|CONTRACT-CHANGED|NOT-MERGED|ERROR: <why>>
       PENDING <ids> | PENDING -                   the ids it never reached
     A milestone another person owns is refused unless --force.
     """
@@ -416,7 +417,7 @@ def cmd_merge(p, args):
 
 def merge_story(p, target, force):
     """`merge` of one story, exiting with its result's code: 1 CONTRACT-CHANGED, 2 CONFLICT, 3 RED, 4 INSTALL-FAILED,
-    5 EMPTY."""
+    5 EMPTY, 6 DIRTY."""
     mid, _, sid = target.rpartition("/")
     require_owner(p, ref_of(p.data, p.story(sid, mid or None)[0]), force)
     m, s = p.story(sid, mid or None)  # claiming pulls, which replaces p.data
@@ -432,6 +433,10 @@ def merge_story(p, target, force):
     if not git_commits(p, ["--end-of-options", f"{branch}..{story_branch}"], stats=False):
         print(f"EMPTY {s['id']}")
         sys.exit(5)
+    story_tree = checked_out(p.repo, story_branch)
+    if story_tree and os.path.isdir(story_tree) and git_in(story_tree, "status", "--porcelain")[1]:
+        print(f"DIRTY {s['id']} {story_tree}")
+        sys.exit(6)
     if not rebase_onto(p, story_branch, branch, cwd):
         s["conflicts"] = s.get("conflicts", 0) + 1
         p.event("conflict", m["id"], s["id"])
