@@ -27,4 +27,5 @@ The skills in this repo are written for Claude Code. Run them as written, transl
 | `SendMessage` to a finished subagent | a new subagent given the original prompt, its reply, and the follow-up |
 | `TaskStop` on a background subagent | stop that subagent, or let it finish and ignore its result |
 | Paseo MCP tools (`create_workspace`, `create_agent`, …) | the same tools if Paseo's MCP server is configured; otherwise the skill's fallback |
+| `~/.claude/skills/infra-parse/scripts/infra-parse <args>` | `run_command` with `scripts/infra-parse <args>` in this repo's `skills/infra-parse` folder; needs `python3` and `git` |
 | `CLAUDE.md` | write to `CLAUDE.md` if the project has one, else `GEMINI.md` / `AGENTS.md` |
