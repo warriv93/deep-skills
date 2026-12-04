@@ -8,13 +8,14 @@ API = "deploy.cloud.google.com/"
 
 def read(repo, vars):
     repo = Path(repo)
-    nodes, edges = [], []
+    nodes, edges, onward = [], [], []
     for path, doc in repo_docs(repo):
         if not str(doc.get("apiVersion", "")).startswith(API):
             continue
         reader = READERS.get(doc.get("kind"))
         if reader:
-            reader(doc, path.relative_to(repo).as_posix(), nodes, edges)
+            reader(doc, path.relative_to(repo).as_posix(), nodes, edges, onward)
+    edges.extend(_next_promotions(nodes, onward))
     return Graph(tuple(nodes), tuple(edges))
 
 
@@ -22,7 +23,7 @@ def _name(doc):
     return str((doc.get("metadata") or {}).get("name", ""))
 
 
-def _pipeline(doc, rel, nodes, edges):
+def _pipeline(doc, rel, nodes, edges, onward):
     pid = "pipeline:%s" % _name(doc)
     folder = str(Path(rel).parent.as_posix())
     nodes.append(Node(pid, "pipeline", title=_name(doc), lane="deploy", excerpt=rel, attrs={"dir": folder}))
@@ -44,7 +45,7 @@ def _pipeline(doc, rel, nodes, edges):
         previous = sid
 
 
-def _target(doc, rel, nodes, edges):
+def _target(doc, rel, nodes, edges, onward):
     tid = "target:%s" % _name(doc)
     where = _cluster(doc)
     nodes.append(Node(tid, "target", title=_name(doc), lane="target", excerpt=rel, attrs={
@@ -66,7 +67,7 @@ def _cluster(doc):
     return ""
 
 
-def _automation(doc, rel, nodes, edges):
+def _automation(doc, rel, nodes, edges, onward):
     aid = "automation:%s" % _name(doc)
     selected = [str(t.get("id")) for t in ((doc.get("selector") or {}).get("targets")) or [] if t.get("id")]
     rules = doc.get("rules") or []
@@ -81,14 +82,18 @@ def _automation(doc, rel, nodes, edges):
     for target in selected:
         if target != "*":
             edges.append(Edge(aid, "target:%s" % target, "watches"))
+    if doc.get("suspended") is True:
+        return
     for rule in rules:
         for spec in (rule or {}).values():
-            destination = (spec or {}).get("destinationTargetId")
-            if destination and not destination.startswith("@"):
+            destination = str((spec or {}).get("destinationTargetId") or "")
+            if destination == "@next":
+                onward.extend((aid, "pipeline:%s" % pipeline, t) for t in selected if t != "*")
+            elif destination and not destination.startswith("@"):
                 edges.append(Edge(aid, "target:%s" % destination, "promotes"))
 
 
-def _policy(doc, rel, nodes, edges):
+def _policy(doc, rel, nodes, edges, onward):
     pid = "policy:%s" % _name(doc)
     nodes.append(Node(pid, "policy", title=_name(doc), lane="guard", excerpt=rel, attrs={
         "selectors": doc.get("selectors") or [],
@@ -102,6 +107,19 @@ def _policy(doc, rel, nodes, edges):
             edges.append(Edge(pid, "pipeline:%s" % pipeline, "guards"))
         if target and target != "*":
             edges.append(Edge(pid, "target:%s" % target, "guards"))
+
+
+def _next_promotions(nodes, onward):
+    order = {}
+    for node in nodes:
+        if node.kind == "stage":
+            order.setdefault(node.attrs["pipeline"], []).append(node.attrs["targetId"])
+    found = []
+    for aid, pipeline, source in onward:
+        targets = order.get(pipeline, [])
+        if source in targets[:-1]:
+            found.append(Edge(aid, "target:%s" % targets[targets.index(source) + 1], "promotes"))
+    return found
 
 
 READERS = {

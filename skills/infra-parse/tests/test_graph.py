@@ -175,6 +175,59 @@ class Schedules(unittest.TestCase):
         self.assertEqual((rule,), built.rules)
         self.assertEqual((rule,), built.node("k8s:CronJob/default/web-cleanup").attrs["schedule"])
 
+    def test_a_suspended_automation_never_ships(self):
+        # Given
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = repo_with(tmp, {"deploy/pipeline.yaml": THREE_STAGES + AUTOMATION % ("true", "target-c")})
+
+            # When
+            built = graph.build(repo, Vars.empty())
+
+        # Then
+        self.assertEqual((), built.rules)
+        self.assertEqual([], built.out_edges("automation:shop/nightly", "promotes"))
+        self.assertTrue(built.node("automation:shop/nightly").attrs["suspended"])
+
+    def test_next_promotes_to_the_following_stage(self):
+        # Given
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = repo_with(tmp, {"deploy/pipeline.yaml": THREE_STAGES,
+                                   "deploy/automation.yaml": AUTOMATION % ("false", "'@next'")})
+
+            # When
+            built = graph.build(repo, Vars.empty())
+
+        # Then
+        self.assertEqual(["target:target-c"], [e.dst for e in built.out_edges("automation:shop/nightly", "promotes")])
+        self.assertEqual(1, len(built.rules))
+
+
+THREE_STAGES = """apiVersion: deploy.cloud.google.com/v1
+kind: DeliveryPipeline
+metadata:
+  name: shop
+serialPipeline:
+  stages:
+    - targetId: target-a
+    - targetId: target-b
+    - targetId: target-c
+"""
+AUTOMATION = """---
+apiVersion: deploy.cloud.google.com/v1
+kind: Automation
+metadata:
+  name: shop/nightly
+suspended: %s
+selector:
+  targets:
+    - id: target-b
+rules:
+  - timedPromoteReleaseRule:
+      id: nightly
+      schedule: "0 3 * * *"
+      destinationTargetId: %s
+"""
+
 
 class Diff(unittest.TestCase):
     def test_statuses_across_sides(self):

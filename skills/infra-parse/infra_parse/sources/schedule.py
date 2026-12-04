@@ -32,7 +32,7 @@ def _name(doc):
 
 
 def _automation(doc):
-    if not str(doc.get("apiVersion", "")).startswith("deploy.cloud.google.com/"):
+    if not str(doc.get("apiVersion", "")).startswith("deploy.cloud.google.com/") or doc.get("suspended") is True:
         return []
     found = []
     for rule in doc.get("rules") or []:
