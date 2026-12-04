@@ -15,6 +15,7 @@ PADDING = {"rect": 60, "cylinder": 60, "hexagon": 90, "stadium": 27}
 NODE_GAP = 50
 LABEL_GAP = 45
 NOT_HERE = "not in this repo"
+NO_PATH = "_Nothing on the path to PROD._"
 SIDES = ("Before", "After")
 SHAPES = {"rect": '["%s"]', "stadium": '(["%s"])', "cylinder": '[("%s")]', "hexagon": '{{"%s"}}'}
 FILLS = {
@@ -94,6 +95,8 @@ class Diagram:
         return self.smallest_at(column) >= LEGIBLE
 
     def smallest_at(self, column) -> float:
+        if not self.boxes:
+            return float("inf")
         smallest = min(box.width() for box in self.boxes)
         return smallest * min(1.0, column / self.estimated_width())
 
@@ -146,10 +149,15 @@ def to_markdown(diffed: Graph) -> str:
         if len(flows) > 1:
             parts.append("**%s**" % flow.name())
         for side in SIDES:
-            diagrams = flow.view(side).fit()
-            parts.append("**%s**\n\n%s" % (side, "\n\n".join("```mermaid\n%s\n```" % d.source() for d in diagrams)))
+            parts.append("**%s**\n\n%s" % (side, _fenced(flow.view(side))))
     parts.append(LEGEND)
     return "\n\n".join(parts)
+
+
+def _fenced(diagram):
+    if not diagram.boxes:
+        return NO_PATH
+    return "\n\n".join("```mermaid\n%s\n```" % d.source() for d in diagram.fit())
 
 
 def _components(diffed):
@@ -179,8 +187,20 @@ class Flow:
         return _View(self, side).diagram()
 
     def _workflows(self):
-        released = (self.nodes.get(e.src) for e in self.diffed.edges if e.kind == "releases" and e.dst in self.pipeline_ids)
-        return sorted({job.attrs["workflow"] for job in released if job})
+        releasers = [e.src for e in self.diffed.edges if e.kind == "releases" and e.dst in self.pipeline_ids]
+        return sorted({job.attrs["workflow"] for job in self._jobs_behind(releasers)})
+
+    def _jobs_behind(self, ids, seen=None):
+        seen = set() if seen is None else seen
+        for node_id in ids:
+            node = self.nodes.get(node_id)
+            if node is None or node_id in seen:
+                continue
+            seen.add(node_id)
+            if node.kind == "job":
+                yield node
+            users = [e.src for e in self.diffed.edges if e.kind == "uses" and e.dst == node_id]
+            yield from self._jobs_behind(users, seen)
 
     def _members(self):
         for node in self.diffed.nodes:
@@ -208,6 +228,10 @@ class _View:
         for workflow in self.flow.workflows:
             if self._present(self.flow.nodes[workflow]):
                 self._draw_workflow(workflow, numbered=workflow == (main[0] if main else None))
+        for pipeline in self.flow.pipelines:
+            if self._present(pipeline) and pipeline.id not in self.boxes:
+                shown = self._box(pipeline.id, pipeline.title, status=self._pipeline_status(pipeline), ext=pipeline.ext)
+                self._draw_stages(pipeline, shown, numbered=False)
         return Diagram(tuple(self.boxes.values()), tuple(self.links))
 
     def _present(self, node):
@@ -250,7 +274,7 @@ class _View:
         node = self.flow.nodes[workflow_id]
         jobs = self._children(workflow_id, "job")
         box = self._box(workflow_id, workflow_id.split(":", 1)[1], status=self._workflow_status(node, jobs))
-        release = next((j for j in jobs if self._edges("releases", src=j.id)), None)
+        release = next((j for j in jobs if self._releases(j.id)), None)
         if numbered:
             entry = self._box(("developer", self.flow.name()), "Developer", "stadium")
             gate = str(self._attrs(release).get("if")) if release else ""
@@ -260,11 +284,18 @@ class _View:
             self._link(self._stadium(workflow_id), box)
         if numbered:
             self._draw_artifacts(box, jobs)
-        for edge in self._edges("releases", src=release.id) if release else []:
+        for edge in self._releases(release.id) if release else []:
             pipeline = self.flow.nodes[edge.dst]
             rel = self._box(pipeline.id, pipeline.title, status=self._pipeline_status(pipeline), ext=pipeline.ext)
             self._link(box, rel, self._numbered(numbered, "create release" if numbered else ""))
             self._draw_stages(pipeline, rel, numbered)
+
+    def _releases(self, owner, seen=()):
+        found = self._edges("releases", src=owner)
+        for used in self._edges("uses", src=owner):
+            if used.dst not in seen:
+                found += self._releases(used.dst, seen + (owner,))
+        return found
 
     def _stadium(self, workflow_id):
         triggers = self._children(workflow_id, "trigger")

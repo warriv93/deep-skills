@@ -4,7 +4,7 @@ from .model import Edge, Graph, Node
 from .sources import clouddeploy, docker, gha, k8s, schedule, skaffold
 
 SOURCES = (gha, clouddeploy, skaffold, k8s, docker, schedule)
-FLOW_EDGES = {"triggers", "runs", "needs", "releases", "starts", "next", "deploys", "promotes", "guards"}
+FLOW_EDGES = {"triggers", "runs", "needs", "uses", "releases", "starts", "next", "deploys", "promotes", "guards"}
 GUARD_KINDS = {"automation", "policy"}
 UNCOMPARED = {"was", "step_changes"}
 

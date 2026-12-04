@@ -285,6 +285,34 @@ class PathToProd(unittest.TestCase):
             self.assertIn(edge, path)
         self.assertNotIn("workflow:app-a-build-main.yml/tag", {e for pair in path for e in pair})
 
+    def test_through_a_composite_action(self):
+        # Given
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = repo_with(tmp, {
+                ".github/workflows/release.yml": """
+                    on: push
+                    jobs:
+                      ship:
+                        steps:
+                          - uses: ./.github/actions/release
+                    """,
+                ".github/actions/release/action.yml": """
+                    runs:
+                      using: composite
+                      steps:
+                        - with:
+                            delivery_pipeline: shop
+                    """,
+                "deploy/pipeline.yaml": THREE_STAGES,
+            })
+
+            # When
+            path = {(e.src, e.dst) for e in graph.path_to_prod(graph.build(repo, Vars.empty()))}
+
+        # Then
+        self.assertIn(("workflow:release.yml/ship", "action:.github/actions/release"), path)
+        self.assertIn(("trigger:release.yml/push", "workflow:release.yml"), path)
+
 
 class Snapshot(unittest.TestCase):
     def test_base_tree_reads_ref_without_touching_worktree(self):
