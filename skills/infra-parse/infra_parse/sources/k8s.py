@@ -45,7 +45,7 @@ def object_id(kind, namespace, name):
 def _renderings(rel, text, vars):
     if not Vars.unresolved(text):
         return [("", text)]
-    apps = [app for app in vars.apps() if rel.startswith(app + "/")]
+    apps = [app for app in vars.apps() if not app or rel.startswith(app + "/")]
     profiles = vars.profiles(apps[0]) if apps else []
     if not profiles:
         return [("", text)]

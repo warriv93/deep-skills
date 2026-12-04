@@ -84,6 +84,20 @@ class Build(unittest.TestCase):
                       {(e.src, e.dst, e.kind) for e in shop.edges})
         self.assertEqual({"BASE_PATH": "/shop"}, shop.node("docker:services/shop/Dockerfile#base").attrs["args"])
 
+    def test_vars_without_an_app_field_resolve_every_manifest(self):
+        # Given
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = repo_with(tmp, {
+                "env/prod.env": "NAME=web\n",
+                "deploy/service.yaml": "apiVersion: v1\nkind: Service\nmetadata:\n  name: '{{NAME}}'\n",
+            })
+
+            # When
+            built = graph.build(repo, Vars.from_patterns(repo, ["env/{profile}.env"]))
+
+        # Then
+        self.assertFalse(built.node("k8s:Service/default/web").ext)
+
 
 class Schedules(unittest.TestCase):
     def setUp(self):
