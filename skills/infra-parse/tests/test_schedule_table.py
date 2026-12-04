@@ -112,10 +112,21 @@ class Grid(unittest.TestCase):
 
         self.assertEqual(["cron */30 *", *["runs clean"] * 7], schedule.to_grid(rules)[1])
 
-    def test_monthly_cron_is_not_shown_as_daily(self):
-        rules = (TimeRule("workflow:monthly.yml", "fire", "UTC", "0 4 1 * *"),)
+    def test_monthly_cron_is_a_line_under_the_table_not_a_weekly_row(self):
+        # Given
+        rules = (TimeRule("workflow:monthly.yml", "fire", "UTC", "0 4 1 * 1"), STOCKHOLM_DAYTIME_FREEZE)
 
-        self.assertEqual(["cron 0 4 1 *", *["runs monthly.yml"] * 7], schedule.to_grid(rules)[1])
+        # When
+        table = schedule.to_table(rules)
+
+        # Then
+        self.assertNotIn("monthly.yml |", table)
+        self.assertEqual("monthly.yml runs 04:00 on day 1 monthly or Mon UTC.", table.splitlines()[-1])
+
+    def test_frequent_cron_in_another_zone_names_its_zone(self):
+        rules = (TimeRule("k8s:CronJob/jobs/clean", "fire", "UTC", "*/30 * * * *"), STOCKHOLM_DAYTIME_FREEZE)
+
+        self.assertIn(["cron */30 * UTC", *["runs clean"] * 7], schedule.to_grid(rules))
 
     def test_window_in_another_zone_moves_with_a_footnote(self):
         # Given

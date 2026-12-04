@@ -43,7 +43,7 @@ def words(call):
 
 class Boundaries(unittest.TestCase):
     def test_layers(self):
-        allowed = {"sources": {"model", "vars", "yaml_docs"}, "emit": {"model"}}
+        allowed = {"sources": {"model", "vars", "yaml_docs"}, "emit": {"model", "emit"}}
         for name, tree in modules():
             deps = imported(name, tree)
             layer = name.split(".")[0]

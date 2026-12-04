@@ -3,6 +3,7 @@ from zoneinfo import ZoneInfo
 
 DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
 CRON_DAYS = {"SUN": 0, "MON": 1, "TUE": 2, "WED": 3, "THU": 4, "FRI": 5, "SAT": 6}
+MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
 UTC_ALIASES = {"UTC", "Etc/UTC", "GMT", "Etc/GMT", "Z", "Zulu", "Universal", "Etc/Universal"}
 WINTER_MONDAY, SUMMER_MONDAY = date(2026, 1, 5), date(2026, 7, 6)
 MARKS = "¹²³⁴⁵⁶⁷⁸⁹"
@@ -24,6 +25,43 @@ def to_grid(rules, zone=None) -> list:
     if not rules:
         return []
     return _rows(rules, zone or display_zone(rules))[0]
+
+
+def describe(cron) -> str:
+    fields = cron.split()
+    if len(fields) != 5 or not (fields[0].isdigit() and fields[1].isdigit()):
+        return cron
+    minute, hour, day_of_month, month, weekday = fields
+    try:
+        days = _day_names(_cron_days(weekday)) if weekday != "*" else ""
+        months = _spans([m - 1 for m in _expand(_named(month, MONTHS, 1), 1, 12)], MONTHS) if month != "*" else ""
+        if day_of_month != "*":
+            _expand(day_of_month, 1, 31)
+    except ValueError:
+        return cron
+    clock = "%02d:%02d" % (int(hour), int(minute))
+    if day_of_month != "*":
+        when = "on day %s %s" % (day_of_month, "in " + months if months else "monthly") + (" or " + days if days else "")
+    else:
+        when = (days or "daily") + (" in " + months if months else "")
+    return "%s %s" % (clock, when)
+
+
+def _day_names(days):
+    return "daily" if len(days) == 7 else _spans(days, DAYS)
+
+
+def _spans(numbers, names):
+    numbers = sorted(set(numbers))
+    if len(numbers) > 1 and numbers == list(range(numbers[0], numbers[-1] + 1)):
+        return "%s–%s" % (names[numbers[0]], names[numbers[-1]])
+    return ", ".join(names[n] for n in numbers)
+
+
+def _named(field, names, first):
+    for number, name in enumerate(names, first):
+        field = field.upper().replace(name.upper(), str(number))
+    return field
 
 
 def display_zone(rules) -> str:
@@ -57,7 +95,8 @@ def _rows(rules, zone):
     rows = [[label] + [", ".join(c) or EMPTY for c in cells] for label, cells in sorted(bands.items(), key=_band_order)]
     others = "blocked" if any(r.kind == "allow" for r in rules) else "manual only"
     marked = ["%s %s" % (MARKS[i % len(MARKS)], n) for i, n in enumerate(notes)]
-    return [[""] + DAYS] + rows + [["other hours"] + [others] * len(DAYS)], marked + _one_time(rules, zone)
+    return [[""] + DAYS] + rows + [["other hours"] + [others] * len(DAYS)], marked + _one_time(rules, zone) + _calendar(
+        rules, zone)
 
 
 def _band_order(item):
@@ -76,6 +115,20 @@ def _one_time(rules, zone):
             for r in rules for w in r.windows if w[0] == "once"]
 
 
+def _calendar(rules, zone):
+    return ["%s %s %s%s." % (_name(r), "ships" if r.source.startswith("automation:") else "runs", describe(r.cron), _in(r, zone))
+            for r in rules if r.kind == "fire" and _by_calendar(r.cron)]
+
+
+def _by_calendar(cron):
+    fields = cron.split()
+    return len(fields) == 5 and (fields[2], fields[3]) != ("*", "*")
+
+
+def _in(rule, zone):
+    return "" if _zone_name(rule.tz) == zone else " " + _zone_name(rule.tz)
+
+
 def _verb(rule):
     return "allowed" if rule.kind == "allow" else "blocked"
 
@@ -87,13 +140,14 @@ def _name(rule):
 def _fires(rule, zone):
     fields = rule.cron.split()
     if len(fields) != 5:
-        return [("cron %s" % rule.cron, range(7), _fire_text(rule), None)]
-    minute, hour, day_of_month, month, weekday = fields
+        return [("cron %s%s" % (rule.cron, _in(rule, zone)), range(7), _fire_text(rule), None)]
+    if _by_calendar(rule.cron):
+        return []
+    minute, hour, _, _, weekday = fields
     times = [(h, m) for h in _expand(hour, 0, 23) for m in _expand(minute, 0, 59)]
     days = _cron_days(weekday)
-    every_day = (day_of_month, month) == ("*", "*")
-    if len(times) > MOST_TIMES_A_ROW or not every_day:
-        return [("cron " + " ".join(fields[:2] if every_day else fields[:4]), days, _fire_text(rule), None)]
+    if len(times) > MOST_TIMES_A_ROW:
+        return [("cron %s%s" % (" ".join(fields[:2]), _in(rule, zone)), days, _fire_text(rule), None)]
     what = "%s fires" % _name(rule)
     return [(clock, [shifted], _fire_text(rule), note)
             for h, m in times for day in days
@@ -135,8 +189,9 @@ def _expand(field, low, high):
 
 
 def _cron_days(field):
+    field = field.upper()
     for name, number in CRON_DAYS.items():
-        field = field.upper().replace(name, str(number))
+        field = field.replace(name, str(number))
     return sorted({(d - 1) % 7 for d in _expand(field, 0, 7)})
 
 

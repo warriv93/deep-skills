@@ -5,6 +5,7 @@ from pathlib import PurePosixPath
 from typing import Dict, List, Tuple
 
 from ..model import Graph
+from .schedule import describe
 
 COLUMN = 830
 LEGIBLE = 90
@@ -26,7 +27,6 @@ FILLS = {
 }
 LEGEND = ("<sub>Green: added · red: removed · amber: changed · white: unchanged · dashed: not in this repo. "
           "Numbers follow one release from a merge to PROD.</sub>")
-DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
 
 
 @dataclass(frozen=True)
@@ -523,22 +523,8 @@ def _expand_all(template, env, matrices):
 def _schedule_label(attrs) -> str:
     for rule in attrs.get("schedule") or ():
         if rule.kind == "fire" and rule.cron:
-            return _cron_label(rule.cron)
+            return describe(rule.cron)
     return "on a schedule"
-
-
-def _cron_label(cron) -> str:
-    fields = cron.split()
-    if len(fields) != 5 or not (fields[0].isdigit() and fields[1].isdigit()):
-        return cron
-    clock = "%02d:%02d" % (int(fields[1]), int(fields[0]))
-    days = fields[4]
-    found = re.fullmatch(r"([0-7])-([0-7])", days)
-    if found:
-        return "%s %s–%s" % (clock, DAYS[int(found.group(1))], DAYS[int(found.group(2))])
-    if days == "*":
-        return "%s daily" % clock
-    return "%s %s" % (clock, days)
 
 
 def _window_label(attrs) -> str:
