@@ -211,13 +211,13 @@ class _View:
         return Diagram(tuple(self.boxes.values()), tuple(self.links))
 
     def _present(self, node):
-        return node.status != ("added" if self.side == "Before" else "removed")
+        return node.on(self.side.lower()) is not None
 
     def _edge_present(self, edge):
-        return edge.status != ("added" if self.side == "Before" else "removed")
+        return edge.on(self.side.lower())
 
     def _attrs(self, node):
-        return node.attrs.get("was", node.attrs) if self.side == "Before" and node.status == "changed" else node.attrs
+        return node.on(self.side.lower()) or node.attrs
 
     def _edges(self, kind, src=None, dst=None):
         return [e for e in self.flow.diffed.edges if e.kind == kind and self._edge_present(e)

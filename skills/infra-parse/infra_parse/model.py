@@ -1,6 +1,8 @@
 from dataclasses import dataclass, field, replace
 from typing import Any, Dict, Optional, Tuple
 
+ABSENT = {"before": "added", "after": "removed"}
+
 
 @dataclass(frozen=True)
 class Node:
@@ -16,6 +18,13 @@ class Node:
     def but(self, **changes):
         return replace(self, **changes)
 
+    def on(self, side) -> Optional[Dict[str, Any]]:
+        if self.status == ABSENT[side]:
+            return None
+        if side == "before" and self.status == "changed":
+            return self.attrs.get("was", self.attrs)
+        return self.attrs
+
 
 @dataclass(frozen=True)
 class Edge:
@@ -24,6 +33,9 @@ class Edge:
     kind: str
     label: str = ""
     status: str = "same"
+
+    def on(self, side) -> bool:
+        return self.status != ABSENT[side]
 
     @property
     def key(self):

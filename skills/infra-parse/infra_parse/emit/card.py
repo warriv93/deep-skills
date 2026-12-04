@@ -91,7 +91,7 @@ def _steps(node):
 def _changes(node):
     if node.status != "changed":
         return []
-    was = node.attrs.get("was", {})
+    was = node.on("before")
     keys = sorted(k for k in set(was) | set(node.attrs) if k not in UNSHOWN and was.get(k) != node.attrs.get(k))
     return [{"k": k, "b": _short(was.get(k)), "a": _short(node.attrs.get(k))} for k in keys]
 

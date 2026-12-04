@@ -1,7 +1,5 @@
 from dataclasses import dataclass
 
-from .graph import step_pairs
-
 JOB_KEYS = ("needs", "if", "strategy", "permissions", "uses", "with", "environment")
 WORKFLOW_KEYS = ("permissions", "concurrency")
 STEP_COSMETIC = {"name", "run"}
@@ -75,7 +73,7 @@ def _nothing(node, workflows):
 
 
 def _before(node):
-    return node.attrs.get("was", {}) if node.status == "changed" else {}
+    return node.on("before") if node.status == "changed" else {}
 
 
 def _differs(node, keys):
@@ -98,9 +96,7 @@ def _untimed(value):
 
 
 def _steps_reshaped(node):
-    pairs = node.attrs.get("step_changes")
-    if pairs is None:
-        pairs = step_pairs(_before(node).get("steps") or [], node.attrs.get("steps") or [])
+    pairs = node.attrs.get("step_changes") or []
     return any(p["status"] in ("added", "removed") or set(p["fields"]) - STEP_COSMETIC for p in pairs)
 
 

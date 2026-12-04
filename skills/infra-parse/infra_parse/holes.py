@@ -97,19 +97,15 @@ def _present(graph, kind):
 
 
 def _before(node):
-    if node.status == "added":
-        return None
-    return _comparable(node.attrs.get("was", node.attrs))
+    return _comparable(node.on("before"))
 
 
 def _after(node):
-    if node.status == "removed":
-        return None
-    return _comparable(node.attrs)
+    return _comparable(node.on("after"))
 
 
 def _comparable(attrs):
-    return {k: v for k, v in attrs.items() if k not in UNCOMPARED}
+    return None if attrs is None else {k: v for k, v in attrs.items() if k not in UNCOMPARED}
 
 
 def _secret_readers(graph, attrs_of, absent):
