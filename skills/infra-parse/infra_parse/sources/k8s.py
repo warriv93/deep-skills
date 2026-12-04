@@ -87,6 +87,11 @@ def _reference_edges(oid, doc, namespace):
     if pod.get("serviceAccountName"):
         found.append(Edge(oid, object_id("ServiceAccount", namespace, pod["serviceAccountName"]), "service-account"))
     for container in (pod.get("containers") or []) + (pod.get("initContainers") or []):
+        for variable in container.get("env") or []:
+            reference = (variable or {}).get("valueFrom") or {}
+            for key, kind in (("configMapKeyRef", "ConfigMap"), ("secretKeyRef", "Secret")):
+                if (reference.get(key) or {}).get("name"):
+                    found.append(Edge(oid, object_id(kind, namespace, reference[key]["name"]), "env-from"))
         for source in container.get("envFrom") or []:
             for key, kind in (("configMapRef", "ConfigMap"), ("secretRef", "Secret")):
                 if (source.get(key) or {}).get("name"):

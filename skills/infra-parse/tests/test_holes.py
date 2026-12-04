@@ -1,3 +1,5 @@
+import tempfile
+import textwrap
 import unittest
 from pathlib import Path
 
@@ -19,6 +21,63 @@ def found(name, rule):
     else:
         diffed = graph.diff(None, built(fixture))
     return [h for h in holes.find(diffed) if h.rule == rule]
+
+
+def raised_between(before, after, rule):
+    with tempfile.TemporaryDirectory() as tmp:
+        sides = []
+        for name, files in (("base", before), ("head", after)):
+            for rel, text in files.items():
+                path = Path(tmp) / name / rel
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(textwrap.dedent(text))
+            sides.append(built(Path(tmp) / name))
+    return [h for h in holes.find(graph.diff(*sides)) if h.rule == rule]
+
+
+def workflow(job_permissions, secret=""):
+    return {".github/workflows/ship.yml": "permissions:\n  contents: write\njobs:\n  ship:\n%s    steps:\n"
+                                          "      - run: make %s\n" % (job_permissions, secret)}
+
+
+def deployment(env):
+    return {"deploy/web.yaml": "apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: web\nspec:\n  template:\n"
+                               "    spec:\n      containers:\n        - name: web\n%s" % env}
+
+
+SECRET_ENV = """\
+          env:
+            - name: KEY
+              valueFrom:
+                secretKeyRef:
+                  name: web-keys
+                  key: key
+"""
+CLUSTER_PIPELINE = """
+    apiVersion: deploy.cloud.google.com/v1
+    kind: DeliveryPipeline
+    metadata:
+      name: web
+    serialPipeline:
+      stages:
+        - targetId: target-web
+          profiles: [prod]
+    ---
+    apiVersion: deploy.cloud.google.com/v1
+    kind: Target
+    metadata:
+      name: target-web
+    gke:
+      cluster: projects/p/locations/l/clusters/%s
+    """
+SKAFFOLD = """
+    apiVersion: skaffold/v4beta6
+    kind: Config
+    profiles:
+      - name: prod
+        manifests:
+          rawYaml: [web.yaml]
+    """
 
 
 class Holes(unittest.TestCase):
@@ -77,6 +136,45 @@ class Holes(unittest.TestCase):
         self.assertIn("web-keys", by_node["k8s:Deployment/default/web"])
         self.assertIn("SIGNING_KEY", by_node["workflow:release.yml/publish"])
         self.assertNotIn("REGISTRY_TOKEN", by_node["workflow:release.yml/publish"])
+
+    def test_dropping_narrower_job_permissions_inherits_the_wider_workflow_ones(self):
+        # When
+        raised = raised_between(workflow("    permissions:\n      contents: read\n"), workflow(""),
+                                "permissions_widened")
+
+        # Then
+        self.assertEqual(["workflow:ship.yml/ship"], [h.node_id for h in raised])
+        self.assertIn("contents: read -> write", raised[0].text)
+
+    def test_a_secret_key_ref_is_a_secret_added(self):
+        # When
+        raised = raised_between(deployment(""), deployment(SECRET_ENV), "secret_added")
+
+        # Then
+        self.assertEqual(["k8s:Deployment/default/web"], [h.node_id for h in raised])
+        self.assertIn("web-keys", raised[0].text)
+
+    def test_a_secret_is_new_per_reader(self):
+        # Given
+        reader = {".github/workflows/other.yml": "jobs:\n  use:\n    steps:\n      - run: echo ${{ secrets.TOKEN }}\n"}
+
+        # When
+        raised = raised_between(reader, {**reader, **workflow("", "${{ secrets.TOKEN }}")}, "secret_added")
+
+        # Then
+        self.assertEqual(["workflow:ship.yml/ship"], [h.node_id for h in raised])
+
+    def test_a_target_moving_cluster_leaves_its_objects_on_the_old_one(self):
+        # Given
+        app = {"deploy/skaffold.yaml": SKAFFOLD, **deployment("")}
+
+        # When
+        raised = raised_between({**app, "deploy/pipeline.yaml": CLUSTER_PIPELINE % "cluster-old"},
+                                {**app, "deploy/pipeline.yaml": CLUSTER_PIPELINE % "cluster-new"}, "orphaned")
+
+        # Then
+        self.assertEqual(["k8s:Deployment/default/web"], [h.node_id for h in raised])
+        self.assertIn("cluster-old", raised[0].text)
 
     def test_image_not_released(self):
         # When

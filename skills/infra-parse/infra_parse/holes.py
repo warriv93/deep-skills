@@ -63,8 +63,10 @@ def permissions_widened(graph) -> list:
     for node in graph.nodes:
         if node.kind not in ("workflow", "job") or node.status not in ("added", "changed"):
             continue
-        before = _levels((_before(node) or {}).get("permissions"))
-        after = _levels(_after(node).get("permissions"))
+        if _inherits(node, "before") and _inherits(node, "after"):
+            continue
+        before = _levels(_permissions(graph, node, "before"))
+        after = _levels(_permissions(graph, node, "after"))
         widened = ["%s: %s -> %s" % (scope, _level(before, scope), _level(after, scope))
                    for scope in sorted(set(before) | set(after))
                    if LEVELS.get(_level(after, scope), 0) > LEVELS.get(_level(before, scope), 0)]
@@ -78,9 +80,8 @@ def secret_added(graph) -> list:
     before = _secret_readers(graph, _before, "added")
     new = {}
     for secret, readers in _secret_readers(graph, _after, "removed").items():
-        if secret not in before:
-            for reader in readers:
-                new.setdefault(reader, []).append(secret)
+        for reader in readers - before.get(secret, set()):
+            new.setdefault(reader, []).append(secret)
     return [Hole("secret_added", reader, "%s reads %s, new in this change" % (_label(reader), ", ".join(sorted(s))))
             for reader, s in sorted(new.items())]
 
@@ -133,6 +134,19 @@ def _secret_readers(graph, attrs_of, absent):
         if edge.status != absent and edge.dst.startswith("k8s:Secret/"):
             readers.setdefault(_label(edge.dst), set()).add(edge.src)
     return readers
+
+
+def _inherits(node, side):
+    attrs = node.on(side)
+    return node.kind == "job" and (attrs is None or attrs.get("permissions") is None)
+
+
+def _permissions(graph, node, side):
+    attrs = node.on(side) or {}
+    if node.kind == "job" and attrs and attrs.get("permissions") is None:
+        workflow = graph.node(attrs["workflow"])
+        return ((workflow.on(side) if workflow else None) or {}).get("permissions")
+    return attrs.get("permissions")
 
 
 def _levels(permissions):
