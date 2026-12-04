@@ -1,0 +1,25 @@
+name: Release shop
+on:
+  push:
+    branches: [main]
+env:
+  PIPELINE: shop-pipeline
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build image
+        run: docker build --file=./services/shop/Dockerfile .
+  deploy:
+    runs-on: ubuntu-latest
+    needs: build
+    steps:
+      - uses: actions/checkout@v4
+      - name: Create release
+        uses: google-github-actions/create-cloud-deploy-release@v1
+        with:
+          delivery_pipeline: ${{ env.PIPELINE }}
+          skaffold_file: services/shop/kubernetes/skaffold.yaml

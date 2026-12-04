@@ -1,0 +1,61 @@
+apiVersion: deploy.cloud.google.com/v1
+kind: DeliveryPipeline
+metadata:
+  name: app-a-app-delivery-pipeline
+description: >-
+  main -> target-test (devtest) automatically. Promoting to target-demo ships the
+  release to target-prod at the next 03:00 Mon–Thu. Several promotes in a day:
+  only the last ships. Daytime prod rollouts are blocked by
+  app-a-app-prod-daytime-freeze.
+serialPipeline:
+  stages:
+    - targetId: target-test
+      profiles: [devtest]
+    - targetId: target-demo
+      profiles: [test]
+    - targetId: target-prod
+      profiles: [prod]
+---
+apiVersion: deploy.cloud.google.com/v1
+kind: Automation
+metadata:
+  name: app-a-app-delivery-pipeline/nightly-prod-promotion
+description: >-
+  Promotes the release on target-demo to target-prod at 03:00 Mon–Thu; a promote
+  after Thu 03:00 ships Mon 03:00. Several promotes in a day: only the last
+  ships.
+suspended: false
+serviceAccount: cloud-deploy@example-shared.iam.gserviceaccount.com
+selector:
+  targets:
+    - id: target-demo
+rules:
+  - timedPromoteReleaseRule:
+      id: promote-demo-to-prod-nightly
+      schedule: "0 3 * * 1-4"
+      timeZone: Europe/Stockholm
+      destinationTargetId: target-prod
+---
+apiVersion: deploy.cloud.google.com/v1
+kind: DeployPolicy
+metadata:
+  name: app-a-app-prod-daytime-freeze
+description: >-
+  App A prod rollouts happen at 03:00 Mon–Thu; rollouts created
+  06:00–23:00 on any day are blocked. Override for emergencies.
+selectors:
+  - deliveryPipeline:
+      id: app-a-app-delivery-pipeline
+    target:
+      id: target-prod
+rules:
+  - rolloutRestriction:
+      id: no-daytime-prod-rollouts
+      actions: [CREATE]
+      timeWindows:
+        timeZone: Europe/Stockholm
+        weeklyWindows:
+          - daysOfWeek:
+              [MONDAY, TUESDAY, WEDNESDAY, THURSDAY, FRIDAY, SATURDAY, SUNDAY]
+            startTime: "06:00"
+            endTime: "23:00"

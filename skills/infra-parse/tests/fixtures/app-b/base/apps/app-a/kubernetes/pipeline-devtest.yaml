@@ -1,0 +1,9 @@
+apiVersion: deploy.cloud.google.com/v1
+kind: DeliveryPipeline
+metadata:
+  name: app-a-app-devtest-delivery-pipeline
+description: devtest application pipeline
+serialPipeline:
+  stages:
+    - targetId: target-test
+      profiles: [devtest]

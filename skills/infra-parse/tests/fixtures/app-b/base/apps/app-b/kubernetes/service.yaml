@@ -1,0 +1,15 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: app-b-app
+  labels:
+    name: "app-b-app"
+spec:
+  selector:
+    name: "app-b-app"
+  ports:
+    - name: "external"
+      protocol: TCP
+      port: 80
+      targetPort: 8085
+  type: ClusterIP

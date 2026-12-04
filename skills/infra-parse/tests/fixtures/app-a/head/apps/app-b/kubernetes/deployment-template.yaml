@@ -1,0 +1,62 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{APP_NAME}}
+  labels:
+    name: {{APP_NAME}}
+spec:
+  replicas: 1
+  # Allow one-minute startup time before traffic is routed to this service
+  minReadySeconds: 60
+  revisionHistoryLimit: 10
+  strategy:
+    type: "RollingUpdate"
+    rollingUpdate:
+      # We specify that we don't want any of the old pods to become unavailable when we update.
+      # By default it'll stop one old pod while updating a to a new one. If the new one is not starting the old pod will not
+      # be restarted. Thus we want to start the new pod before stopping an old one.
+      maxUnavailable: 0
+      # Allow to increase the max replicas by 1 when an update takes place (since we will have 4 replicas while updating since maxUnavailable is 0).
+      maxSurge: 1
+  # Selector is not required (will use pod's labels (template.metadata.labels) by default but since we expose hystrix-stream etc we create explicit match labels)
+  # It's very important that version is not defined in matchLabels because then the created replica set will not match and the previous version won't be scaled down on update.
+  selector:
+    matchLabels:
+      name: {{APP_NAME}}
+  template:
+    metadata:
+      labels:
+        name: {{APP_NAME}}
+        version: "{{VERSION}}"
+    spec:
+      serviceAccountName: app-b-app
+      containers:
+      - image: "{{DOCKER_REPOSITORY}}/{{APP_NAME}}:{{VERSION}}"
+        name: {{APP_NAME}}
+        resources:
+          requests:
+            memory: {{RESOURCES_REQUESTS_MEMORY}}
+            cpu: {{RESOURCES_REQUESTS_CPU}}
+          limits:
+            memory: {{RESOURCES_LIMITS_MEMORY}}
+            cpu: {{RESOURCES_LIMITS_CPU}}
+        # remove this line to use the image from the registry
+        livenessProbe:
+            httpGet:
+              path: {{HEALTH_CHECK_ENDPOINT}}
+              port: external
+            initialDelaySeconds: {{LIVENESS_PROBE_INITIAL_DELAY_SECONDS}}
+            timeoutSeconds: 4
+        readinessProbe:
+            httpGet:
+              path: {{HEALTH_CHECK_ENDPOINT}}
+              port: external
+            initialDelaySeconds: {{READINESS_PROBE_INITIAL_DELAY_SECONDS}}
+            timeoutSeconds: 4
+        ports:
+            - containerPort: {{EXTERNAL_API_PORT}}
+              name: "external"
+              protocol: "TCP"
+        envFrom:
+            - configMapRef:
+                name: "{{APP_NAME}}-env-config"

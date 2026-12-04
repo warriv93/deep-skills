@@ -1,0 +1,78 @@
+apiVersion: deploy.cloud.google.com/v1
+kind: Target
+metadata:
+  name: target-demo
+description: >-
+  DEMO in the test cluster. Promoting a release here ALSO SHIPS IT TO PROD
+  at the next 03:00 Mon–Thu; a promote after Thu 03:00 ships Mon 03:00.
+  Several promotes in a day: only the last ships.
+requireApproval: false
+gke:
+  cluster: projects/example-test/locations/europe-west1/clusters/cluster-test
+  dnsEndpoint: true
+executionConfigs:
+  - usages: [RENDER, DEPLOY, VERIFY, PREDEPLOY, POSTDEPLOY]
+    defaultPool:
+      serviceAccount: "cloud-deploy@example-shared.iam.gserviceaccount.com"
+---
+apiVersion: deploy.cloud.google.com/v1
+kind: DeliveryPipeline
+metadata:
+  name: app-b-app-delivery-pipeline
+description: >-
+  main -> target-test (devtest) automatically. Promoting to target-demo ships the
+  release to target-prod at the next 03:00 Mon–Thu. Several promotes in a day:
+  only the last ships. Daytime prod rollouts are blocked by
+  app-b-app-prod-daytime-freeze.
+serialPipeline:
+  stages:
+    - targetId: target-test
+      profiles: [devtest]
+    - targetId: target-demo
+      profiles: [test]
+    - targetId: target-prod
+      profiles: [prod]
+---
+apiVersion: deploy.cloud.google.com/v1
+kind: Automation
+metadata:
+  name: app-b-app-delivery-pipeline/nightly-prod-promotion
+description: >-
+  Promotes the release on target-demo to target-prod at 03:00 Mon–Thu; a promote
+  after Thu 03:00 ships Mon 03:00. Several promotes in a day: only the last
+  ships.
+suspended: false
+serviceAccount: cloud-deploy@example-shared.iam.gserviceaccount.com
+selector:
+  targets:
+    - id: target-demo
+rules:
+  - timedPromoteReleaseRule:
+      id: promote-demo-to-prod-nightly
+      schedule: "0 3 * * 1-4"
+      timeZone: Europe/Stockholm
+      destinationTargetId: target-prod
+---
+apiVersion: deploy.cloud.google.com/v1
+kind: DeployPolicy
+metadata:
+  name: app-b-app-prod-daytime-freeze
+description: >-
+  app-b prod rollouts happen at 03:00 Mon–Thu; rollouts created
+  06:00–23:00 on any day are blocked. Override for emergencies.
+selectors:
+  - deliveryPipeline:
+      id: app-b-app-delivery-pipeline
+    target:
+      id: target-prod
+rules:
+  - rolloutRestriction:
+      id: no-daytime-prod-rollouts
+      actions: [CREATE]
+      timeWindows:
+        timeZone: Europe/Stockholm
+        weeklyWindows:
+          - daysOfWeek:
+              [MONDAY, TUESDAY, WEDNESDAY, THURSDAY, FRIDAY, SATURDAY, SUNDAY]
+            startTime: "06:00"
+            endTime: "23:00"

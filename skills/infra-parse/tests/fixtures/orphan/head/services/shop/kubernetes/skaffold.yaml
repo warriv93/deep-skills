@@ -1,0 +1,16 @@
+apiVersion: skaffold/v4beta6
+kind: Config
+profiles:
+  - name: staging
+    manifests:
+      rawYaml:
+        - services/shop/kubernetes/objects/*.yaml
+  - name: canary
+    manifests:
+      rawYaml:
+        - services/shop/kubernetes/objects/*.yaml
+  - name: live
+    manifests:
+      rawYaml:
+        - services/shop/kubernetes/objects/*.yaml
+        - generated-live/*.yaml

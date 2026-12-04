@@ -1,0 +1,9 @@
+name: Nightly checks
+on:
+  schedule:
+    - cron: "0 2 * * *"
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - run: make check

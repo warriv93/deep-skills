@@ -1,0 +1,187 @@
+import shutil
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+from infra_parse import graph, snapshot
+from infra_parse.model import TimeRule
+from infra_parse.vars import Vars
+
+FIXTURES = Path(__file__).resolve().parent / "fixtures"
+PROPERTIES = "{app}/conf/{profile}/deploy.properties"
+
+
+def build(name, side="base", patterns=(PROPERTIES,)):
+    repo = FIXTURES / name / side
+    return graph.build(repo, Vars.from_patterns(repo, patterns))
+
+
+class Build(unittest.TestCase):
+    def test_shared_cluster_targets_place_objects_per_cluster(self):
+        # Given
+        shop = build("orphan")
+
+        # When
+        hosts = sorted(e.src for e in shop.in_edges("k8s:Deployment/default/shop", "hosts"))
+
+        # Then
+        self.assertEqual(["cluster:cluster-prod", "cluster:cluster-test"], hosts)
+        self.assertEqual(
+            ["cluster:cluster-test"],
+            [e.dst for e in shop.out_edges("target:target-staging", "runs-on")],
+        )
+        self.assertEqual(
+            ["cluster:cluster-test"],
+            [e.dst for e in shop.out_edges("target:target-canary", "runs-on")],
+        )
+
+    def test_vars_resolve_per_profile(self):
+        # Given
+        shop = build("orphan")
+
+        # Then
+        config = shop.node("k8s:ConfigMap/default/shop-env")
+        self.assertFalse(config.ext)
+        self.assertEqual({"staging", "canary", "live"}, set(config.attrs["profiles"]))
+        self.assertIn(("k8s:Deployment/default/shop", "k8s:ServiceAccount/default/shop", "service-account"),
+                      {(e.src, e.dst, e.kind) for e in shop.edges})
+        self.assertIn(("k8s:Service/default/shop", "k8s:Deployment/default/shop", "selects"),
+                      {(e.src, e.dst, e.kind) for e in shop.edges})
+
+    def test_unresolved_key_marks_node_external(self):
+        # Given
+        shop = build("orphan", patterns=())
+
+        # Then
+        self.assertTrue(shop.node("k8s:ConfigMap/default/{{APP_NAME}}-env").ext)
+
+    def test_undefined_reference_is_external(self):
+        # Given
+        repo = build("app-a", "head")
+        shop = build("orphan")
+
+        # Then
+        self.assertTrue(repo.node("target:target-test").ext)
+        self.assertTrue(repo.node("target:target-prod").ext)
+        self.assertFalse(repo.node("target:target-demo").ext)
+        self.assertTrue(shop.node("k8s:Secret/default/shop-secrets").ext)
+        self.assertTrue(shop.node("manifests:generated-live/*.yaml").ext)
+        self.assertFalse(shop.node("k8s:Service/default/shop").ext)
+
+    def test_dockerfile_stages(self):
+        # Given
+        shop = build("orphan")
+
+        # Then
+        self.assertIn(("workflow:release.yml/build", "docker:services/shop/Dockerfile", "builds"),
+                      {(e.src, e.dst, e.kind) for e in shop.edges})
+        self.assertIn(("docker:services/shop/Dockerfile#build", "docker:services/shop/Dockerfile#runner", "copies"),
+                      {(e.src, e.dst, e.kind) for e in shop.edges})
+        self.assertEqual({"BASE_PATH": "/shop"}, shop.node("docker:services/shop/Dockerfile#base").attrs["args"])
+
+
+class Schedules(unittest.TestCase):
+    def setUp(self):
+        self.rules = build("orphan").rules
+
+    def test_gha_cron(self):
+        self.assertIn(TimeRule("workflow:nightly.yml", "fire", "UTC", "0 2 * * *"), self.rules)
+
+    def test_automation(self):
+        self.assertIn(TimeRule("automation:shop-pipeline/nightly-promotion", "fire", "Europe/Stockholm", "0 3 * * 1-4"),
+                      self.rules)
+
+    def test_deploy_policy_weekly_window(self):
+        policy = [r for r in self.rules if r.source == "policy:shop-freeze"]
+        self.assertEqual("block", policy[0].kind)
+        self.assertIn(("weekly", "MON,TUE,WED,THU,FRI,SAT,SUN", "06:00", "23:00"), policy[0].windows)
+
+    def test_deploy_policy_one_time_window(self):
+        policy = [r for r in self.rules if r.source == "policy:shop-freeze"]
+        self.assertIn(("once", "2026-12-24 00:00", "2026-12-27 00:00"), policy[0].windows)
+
+    def test_cron_job(self):
+        self.assertIn(TimeRule("k8s:CronJob/jobs/shop-cleanup", "fire", "Etc/UTC", "*/30 * * * *"), self.rules)
+
+
+class Diff(unittest.TestCase):
+    def test_statuses_across_sides(self):
+        # Given
+        base, head = build("app-a", "base"), build("app-a", "head")
+
+        # When
+        diffed = graph.diff(base, head)
+
+        # Then
+        self.assertEqual("removed", diffed.node("workflow:app-a-build-devtest.yml").status)
+        self.assertEqual("changed", diffed.node("trigger:app-a-build-main.yml/pull_request").status)
+        self.assertEqual("added", diffed.node("workflow:app-a-build-main.yml/tag").status)
+        self.assertEqual("same", diffed.node("target:target-demo").status)
+        self.assertEqual("changed", diffed.node("pipeline:app-a-app-delivery-pipeline/stage2").status)
+        self.assertEqual("added", diffed.node("pipeline:app-a-app-delivery-pipeline/stage3").status)
+        self.assertEqual("removed", diffed.node("pipeline:app-a-app-devtest-delivery-pipeline").status)
+        statuses = {(e.src, e.dst): e.status for e in diffed.edges}
+        self.assertEqual("added", statuses[("workflow:app-a-build-main.yml/build", "workflow:app-a-build-main.yml/tag")])
+
+    def test_steps_match_by_name_then_position(self):
+        # Given
+        base, head = build("rename-only", "base"), build("rename-only", "head")
+
+        # When
+        steps = graph.diff(base, head).node("workflow:ship.yml/test").attrs["step_changes"]
+
+        # Then
+        self.assertEqual(["same", "changed"], [s["status"] for s in steps])
+        self.assertEqual(("name",), steps[1]["fields"])
+
+    def test_no_base_is_all_same(self):
+        head = build("app-a", "head")
+        self.assertEqual({"same"}, {n.status for n in graph.diff(None, head).nodes})
+
+
+class PathToProd(unittest.TestCase):
+    def test_trigger_to_last_target(self):
+        # Given
+        head = build("app-a", "head")
+
+        # When
+        path = {(e.src, e.dst) for e in graph.path_to_prod(head)}
+
+        # Then
+        for edge in [
+            ("trigger:app-a-build-main.yml/push", "workflow:app-a-build-main.yml"),
+            ("workflow:app-a-build-main.yml/build", "workflow:app-a-build-main.yml/deploy"),
+            ("workflow:app-a-build-main.yml/deploy", "pipeline:app-a-app-delivery-pipeline"),
+            ("pipeline:app-a-app-delivery-pipeline/stage2", "pipeline:app-a-app-delivery-pipeline/stage3"),
+            ("pipeline:app-a-app-delivery-pipeline/stage3", "target:target-prod"),
+            ("automation:app-a-app-delivery-pipeline/nightly-prod-promotion", "target:target-prod"),
+            ("policy:app-a-app-prod-daytime-freeze", "target:target-prod"),
+        ]:
+            self.assertIn(edge, path)
+        self.assertNotIn("workflow:app-a-build-main.yml/tag", {e for pair in path for e in pair})
+
+
+class Snapshot(unittest.TestCase):
+    def test_base_tree_reads_ref_without_touching_worktree(self):
+        # Given
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp) / "repo"
+            shutil.copytree(FIXTURES / "rename-only" / "base", repo)
+            git = ["git", "-C", str(repo), "-c", "user.email=t@example.com", "-c", "user.name=t"]
+            subprocess.run(git[:3] + ["init", "-q"], check=True)
+            subprocess.run(git + ["add", "-A"], check=True)
+            subprocess.run(git + ["commit", "-qm", "base"], check=True)
+            workflow = repo / ".github/workflows/ship.yml"
+            workflow.write_text("name: edited\n")
+
+            # When
+            tree = snapshot.base_tree(repo, "HEAD")
+
+            # Then
+            self.assertIn("Run tests", (tree / ".github/workflows/ship.yml").read_text())
+            self.assertEqual("name: edited\n", workflow.read_text())
+
+
+if __name__ == "__main__":
+    unittest.main()

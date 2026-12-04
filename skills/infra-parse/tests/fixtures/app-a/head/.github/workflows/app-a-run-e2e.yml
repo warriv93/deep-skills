@@ -1,0 +1,73 @@
+name: Playwright Tests in app-a
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "apps/app-a/**"
+      - "packages/ui/**"
+      - "pnpm-lock.yaml"
+      - "package.json"
+      - "turbo.json"
+      - "pnpm-workspace.yaml"
+      - ".npmrc"
+      - ".github/workflows/app-a-run-e2e.yml"
+      - "!**/README.md"
+  pull_request:
+    branches: [develop, main, '**/integration', '**/review']
+    paths:
+      - "apps/app-a/**"
+      - "packages/ui/**"
+      - "pnpm-lock.yaml"
+      - "package.json"
+      - "turbo.json"
+      - "pnpm-workspace.yaml"
+      - ".npmrc"
+      - ".github/workflows/app-a-run-e2e.yml"
+      - "!**/README.md"
+
+permissions:
+  contents: read
+
+jobs:
+  run-app-a-e2e-tests:
+    timeout-minutes: 30
+    # Pinned: ubuntu-latest is 26.04, which Playwright 1.59 can't install browsers on.
+    runs-on: ubuntu-24.04
+
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Cache Playwright browsers
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
+          restore-keys: |
+            playwright-${{ runner.os }}-
+
+      - name: Install Playwright browsers
+        run: pnpm --filter app-a exec playwright install --with-deps chromium
+
+      - name: Run Playwright tests
+        run: pnpm --filter app-a run test:e2e
+        env:
+          NEXT_TELEMETRY_DISABLED: 1
+
+      - name: Upload Playwright HTML report
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: app-a-playwright-report
+          path: apps/app-a/e2e/playwright-report/
+          retention-days: 7

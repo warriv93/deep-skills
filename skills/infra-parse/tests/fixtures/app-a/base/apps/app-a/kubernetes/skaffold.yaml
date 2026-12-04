@@ -1,0 +1,21 @@
+apiVersion: skaffold/v3
+kind: Config
+deploy:
+  kubectl: {}
+
+profiles:
+  - name: devtest
+    manifests:
+      rawYaml:
+        - kubernetes-app-a-app-devtest/*.yaml
+        - apps/app-a/conf/devtest/application.yaml
+  - name: test
+    manifests:
+      rawYaml:
+        - kubernetes-app-a-app-test/*.yaml
+        - apps/app-a/conf/test/application.yaml
+  - name: prod
+    manifests:
+      rawYaml:
+        - kubernetes-app-a-app-prod/*.yaml
+        - apps/app-a/conf/prod/application.yaml

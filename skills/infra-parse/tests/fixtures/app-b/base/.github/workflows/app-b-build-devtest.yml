@@ -1,0 +1,208 @@
+name: App B - build and deploy develop branch
+on:
+  push:
+    branches: [develop]
+    paths:
+      - "apps/app-b/**"
+      - "packages/**"
+      - "pnpm-lock.yaml"
+      - "package.json"
+      - "turbo.json"
+      - "pnpm-workspace.yaml"
+      - ".npmrc"
+      - ".prettierrc"
+      - ".github/workflows/app-b-build-devtest.yml"
+      - ".github/workflows/run-all-tests.yml"
+      - ".github/actions/setup-and-cache/**"
+      - "!**/README.md"
+  pull_request:
+    branches: [develop, '**/integration', '**/review']
+    paths:
+      - "apps/app-b/**"
+      - "packages/**"
+      - "pnpm-lock.yaml"
+      - "package.json"
+      - "turbo.json"
+      - "pnpm-workspace.yaml"
+      - ".npmrc"
+      - ".prettierrc"
+      - ".github/workflows/app-b-build-devtest.yml"
+      - ".github/workflows/run-all-tests.yml"
+      - ".github/actions/setup-and-cache/**"
+      - "!**/README.md"
+    types:
+      - opened
+      - synchronize
+      - reopened
+      - ready_for_review
+      - review_requested
+  workflow_dispatch:
+
+env:
+  IMAGE_VERSION: gh-dev-${{ github.run_number }}
+  SHARED_PROJECT_ID: example-shared
+  REGION: europe-west1
+  REPOSITORY: ${{ secrets.DOCKER_REPOSITORY }}
+  IMAGE: app-b-app-devtest
+  APP_B_APP_BASE_PATH: /app-b-dev
+  TURBO_TELEMETRY_DISABLED: 1
+
+jobs:
+  run_tests:
+    name: Run tests
+    uses: ./.github/workflows/run-all-tests.yml
+
+  build_devtest:
+    name: Build artifact - App B (devtest)
+    runs-on: ubuntu-latest
+    needs: run_tests
+    if: always() && github.ref == 'refs/heads/develop' && (contains(github.event.head_commit.message, '[ci skiptest]') || contains(github.event.head_commit.message, '[ci skiptests]') || contains(github.event.head_commit.message, 'notest!') || needs.run_tests.result == 'success')
+    permissions:
+      contents: "write"
+      id-token: "write"
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Create tag
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const ref = 'refs/tags/${{ env.IMAGE }}-${{ env.IMAGE_VERSION }}'
+            try {
+              await github.rest.git.createRef({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                ref: ref,
+                sha: context.sha
+              })
+            } catch (error) {
+              if (error.status !== 422) {
+                throw error
+              }
+              const existing = await github.rest.git.getRef({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                ref: ref.replace('refs/', '')
+              })
+              if (existing.data.object.sha === context.sha) {
+                core.info(`Tag already exists at this commit, skipping: ${ref}`)
+              } else {
+                core.setFailed(`Tag ${ref} already exists but points to ${existing.data.object.sha}, expected ${context.sha}`)
+              }
+            }
+
+      - name: Setup Node and Cache
+        uses: ./.github/actions/setup-and-cache
+
+      - name: "Check out workflow code"
+        uses: actions/checkout@v4
+        with:
+          repository: example-org/deploy-templates
+          ref: master
+          token: ${{ secrets.GK_ACCESS_TOKEN }}
+          path: deploy-templates
+
+      - id: "auth-shared"
+        name: "Authenticate to Google Cloud Shared"
+        uses: "google-github-actions/auth@v2"
+        with:
+          project_id: ${{ env.SHARED_PROJECT_ID }}
+          token_format: "access_token"
+          workload_identity_provider: "projects/123456789/locations/global/workloadIdentityPools/github-actions/providers/github"
+          service_account: "github-actions@example-shared.iam.gserviceaccount.com"
+
+      - name: 'Set up Cloud SDK'
+        uses: 'google-github-actions/setup-gcloud@v2'
+        with:
+          version: '>= 363.0.0'
+
+      - name: "Configure Docker Client of Gcloud"
+        run: |-
+          gcloud auth configure-docker --quiet
+          gcloud auth configure-docker europe-docker.pkg.dev --quiet
+
+      - name: "Build image"
+        run: |-
+          docker build \
+            --tag "${{ env.REPOSITORY }}/${{ env.IMAGE }}:${{ env.IMAGE_VERSION }}" \
+            --build-arg GITHUB_SHA="$GITHUB_SHA" \
+            --build-arg GITHUB_REF="$GITHUB_REF" \
+            --build-arg APP_B_APP_BASE_PATH="${{env.APP_B_APP_BASE_PATH}}" \
+            --file=./apps/app-b/Dockerfile \
+            .
+
+      - name: "Publish image"
+        run: docker push "${{ env.REPOSITORY }}/${{ env.IMAGE }}:${{ env.IMAGE_VERSION }}"
+
+  deploy_devtest:
+    name: Deploy App B to devtest
+    runs-on: ubuntu-latest
+    needs: build_devtest
+    if: always() && (github.ref == 'refs/heads/develop') && !startsWith(github.event.head_commit.message, '[ci skipdeploy]') && needs.build_devtest.result == 'success'
+    permissions:
+      contents: "read"
+      id-token: "write"
+
+    env:
+      USE_GKE_GCLOUD_AUTH_PLUGIN: True
+
+    steps:
+      - name: "Check out code"
+        uses: actions/checkout@v4
+
+      - name: "Check out workflow code"
+        uses: actions/checkout@v4
+        with:
+          repository: example-org/deploy-templates
+          ref: master
+          token: ${{ secrets.GK_ACCESS_TOKEN }}
+          path: deploy-templates
+
+      - name: "Create Config Folders"
+        run: mkdir -p kubernetes-app-b-app-devtest
+
+      - name: "Copy Skaffold"
+        run: cp apps/app-b/kubernetes/skaffold.yaml .
+
+      - name: "Copy base config"
+        run: cp apps/app-b/kubernetes/*service-devtest.yaml kubernetes-app-b-app-devtest
+
+      - id: "auth-shared"
+        name: "Authenticate to Google Cloud Shared"
+        uses: "google-github-actions/auth@v2"
+        with:
+          project_id: ${{ env.SHARED_PROJECT_ID }}
+          token_format: "access_token"
+          workload_identity_provider: "projects/123456789/locations/global/workloadIdentityPools/github-actions/providers/github"
+          service_account: "github-actions@example-shared.iam.gserviceaccount.com"
+
+      - name: 'Set up Cloud SDK'
+        uses: 'google-github-actions/setup-gcloud@v2'
+        with:
+          version: '>= 363.0.0'
+
+      - name: "Create deployment files"
+        env:
+          VERSION: ${{ env.IMAGE_VERSION }}
+          DOCKER_REPOSITORY: ${{ env.REPOSITORY }}
+        run: ./deploy-templates/.github/scripts/templater.sh apps/app-b/kubernetes/deployment-template.yaml -f apps/app-b/conf/devtest/deploy.properties > kubernetes-app-b-app-devtest/deployment.yaml
+
+      - name: "Create release name"
+        run: |-
+          echo "RELEASE_NAME=${{ env.IMAGE }}-${GITHUB_SHA::7}-${GITHUB_RUN_NUMBER}" >> ${GITHUB_ENV}
+
+      - name: "Set project"
+        run: |-
+          gcloud config set project ${{ env.SHARED_PROJECT_ID }}
+
+      - name: "Create Cloud Deploy release"
+        uses: "google-github-actions/create-cloud-deploy-release@v1"
+        with:
+          delivery_pipeline: "${{ env.IMAGE }}-delivery-pipeline"
+          name: "${{ env.RELEASE_NAME }}"
+          region: "${{ env.REGION }}"
+          description: "gh-${{ github.run_number }} - ${{ github.event.head_commit.message }}"
+          skaffold_file: "skaffold.yaml"
+          images: "app=${{env.REPOSITORY}}/${{env.IMAGE}}:${{env.IMAGE_VERSION}}"

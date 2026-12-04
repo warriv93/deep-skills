@@ -1,0 +1,21 @@
+name: Web applications - run needed tests and static code analysis for all workspaces
+on:
+  workflow_call:
+
+env:
+  TURBO_TELEMETRY_DISABLED: 1
+
+jobs:
+  tests_and_sca:
+    name: Run tests and static code analysis
+    runs-on: ubuntu-latest
+    if: ${{ (!github.event.pull_request || github.event.pull_request.draft == false) && !contains(github.event.head_commit.message, '[ci skiptest]') && !contains(github.event.head_commit.message, '[ci skiptests]') && !contains(github.event.head_commit.message, 'notest!') }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node and Cache
+        uses: ./.github/actions/setup-and-cache
+
+      - name: Run all tests
+        run: pnpm run test:ci
