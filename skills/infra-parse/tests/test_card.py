@@ -141,7 +141,16 @@ class Card(unittest.TestCase):
         card = json.loads(out)
 
         # Then
-        self.assertEqual(["apps/app-a", "apps/app-b"], card["apps"])
+        self.assertEqual([("apps/app-a", "app-a"), ("apps/app-b", "app-b")], [(a["id"], a["title"]) for a in card["apps"]])
+        app_a = set(card["apps"][0]["nodes"])
+        for member in ("pipeline:app-a-app-delivery-pipeline", "pipeline:app-a-app-delivery-pipeline/stage3",
+                       "workflow:app-a-build-main.yml", "workflow:app-a-build-main.yml/deploy",
+                       "trigger:app-a-build-main.yml/push", "target:target-demo", "target:target-prod",
+                       "automation:app-a-app-delivery-pipeline/nightly-prod-promotion"):
+            self.assertIn(member, app_a)
+        self.assertTrue(any(i.startswith("k8s:") for i in app_a))
+        self.assertFalse(any("app-b" in i for i in app_a if not i.startswith(("target:", "k8s:"))))
+        self.assertTrue(app_a & {n["id"] for n in view(card, "topology")["nodes"] if n["id"].startswith("k8s:")})
         self.assertNotIn("before", card["schedule"])
         self.assertTrue(card["schedule"]["after"]["rows"])
         self.assertTrue(all(n["in"] == "both" for v in card["views"] for n in v["nodes"]))

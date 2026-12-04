@@ -4,7 +4,7 @@ import shutil
 import sys
 from pathlib import Path
 
-from . import flow_change, graph, holes, snapshot
+from . import apps, flow_change, graph, holes, snapshot
 from .emit import card, mermaid, schedule
 from .vars import Vars
 
@@ -57,9 +57,10 @@ def _schedule(diffed, args):
 
 
 def _card(diffed, args):
-    apps = sorted({n.attrs["app"] for n in diffed.nodes if n.kind == "profile"}) if not args.base else None
-    texts = _texts(args.repo, args.base) if args.base else None
-    return json.dumps(card.to_card(diffed, holes.find(diffed), graph.path_to_prod(diffed), apps, texts), indent=2, default=list)
+    found = apps.find(diffed) if args.base is None else None
+    texts = _texts(args.repo, args.base) if args.base is not None else None
+    return json.dumps(card.to_card(diffed, holes.find(diffed), graph.path_to_prod(diffed), found, texts), indent=2,
+                      default=list)
 
 
 def _texts(repo, base):

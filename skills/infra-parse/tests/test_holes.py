@@ -95,6 +95,18 @@ class Holes(unittest.TestCase):
         self.assertEqual(["pipeline:web-pipeline/stage2"], [h.node_id for h in raised])
         self.assertIn("apps/api", raised[0].text)
 
+    def test_shared_cluster(self):
+        # When
+        raised = found("holes/target-outside-app", "shared_cluster")
+
+        # Then
+        self.assertEqual(["cluster:cluster-prod"], [h.node_id for h in raised])
+        self.assertEqual("cluster cluster-prod hosts Targets of apps/api (target-api), apps/web (target-web)",
+                         raised[0].text)
+
+    def test_targets_of_one_app_on_one_cluster_share_nothing(self):
+        self.assertEqual([], found("orphan", "shared_cluster"))
+
     def test_app_a_deploys_a_target_from_app_b(self):
         # When
         raised = found("app-a", "target_outside_app")

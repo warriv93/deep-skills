@@ -1,6 +1,7 @@
 import itertools
 import re
 
+from . import apps as app_folders
 from .graph import UNCOMPARED
 from .model import Hole
 from .sources.gha import EXPRESSION
@@ -89,7 +90,21 @@ def orphaned(graph) -> list:
         _label(e.dst), _label(e.src))) for e in graph.edges if e.kind == "hosts" and e.status == "removed"]
 
 
-RULES = (needs_skips_producer, image_not_released, target_outside_app, permissions_widened, secret_added, orphaned)
+def shared_cluster(graph) -> list:
+    owners = app_folders.ids(graph)
+    on_cluster = {}
+    for target in _present(graph, "target"):
+        app = None if target.ext else app_folders.owner(owners, target.excerpt)
+        for edge in graph.out_edges(target.id, "runs-on"):
+            if app and edge.status != "removed":
+                on_cluster.setdefault(edge.dst, {}).setdefault(app, []).append(target.title)
+    return [Hole("shared_cluster", cluster, "%s hosts Targets of %s" % (_label(cluster), ", ".join(
+        "%s (%s)" % (app, ", ".join(sorted(titles))) for app, titles in sorted(by_app.items()))))
+        for cluster, by_app in sorted(on_cluster.items()) if len(by_app) > 1]
+
+
+RULES = (needs_skips_producer, image_not_released, target_outside_app, permissions_widened, secret_added, orphaned,
+         shared_cluster)
 
 
 def _present(graph, kind):
