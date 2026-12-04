@@ -6,7 +6,7 @@ from .sources import clouddeploy, docker, gha, k8s, schedule, skaffold
 SOURCES = (gha, clouddeploy, skaffold, k8s, docker, schedule)
 FLOW_EDGES = {"triggers", "runs", "needs", "uses", "releases", "starts", "next", "deploys", "promotes", "guards"}
 GUARD_KINDS = {"automation", "policy"}
-UNCOMPARED = {"was", "step_changes"}
+UNCOMPARED = {"was", "was_title", "step_changes"}
 
 
 def build(repo, vars) -> Graph:
@@ -31,7 +31,8 @@ def diff(base, head) -> Graph:
 
 
 def path_to_prod(graph) -> list:
-    finals = {e.dst for s in _last_stages(graph) for e in graph.out_edges(s.id, "deploys")}
+    finals = {e.dst for side in ("before", "after") for s in _last_stages(graph, side)
+              for e in graph.out_edges(s.id, "deploys") if e.on(side)}
     seen, queue, kept = set(finals), deque(finals), set()
     while queue:
         node_id = queue.popleft()
@@ -81,6 +82,8 @@ def _compare(was, now):
     attrs = dict(now.attrs)
     if "steps" in now.attrs or "steps" in was.attrs:
         attrs["step_changes"] = step_pairs(was.attrs.get("steps") or [], now.attrs.get("steps") or [])
+    if was.title != now.title:
+        attrs["was_title"] = was.title
     same = _comparable(was) == _comparable(now)
     if not same:
         attrs["was"] = was.attrs
@@ -129,9 +132,15 @@ def _external(node_id):
     return Node(node_id, kind, title=rest.rsplit("/", 1)[-1] or rest, ext=True)
 
 
-def _last_stages(graph):
+def _last_stages(graph, side):
     stages = {}
     for node in graph.nodes:
-        if node.kind == "stage":
-            stages[node.attrs["pipeline"]] = node
+        if node.kind == "stage" and node.on(side) is not None:
+            known = stages.get(node.attrs["pipeline"])
+            if known is None or _stage_number(node) > _stage_number(known):
+                stages[node.attrs["pipeline"]] = node
     return stages.values()
+
+
+def _stage_number(stage):
+    return int(stage.id.rsplit("stage", 1)[1])

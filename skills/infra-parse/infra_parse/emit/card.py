@@ -10,7 +10,7 @@ LANES = (("trigger", "Triggers"), ("ci", "GitHub Actions"), ("build", "Artifacts
          ("guard", "Guards"), ("target", "Environments"))
 OBJECT_EDGES = {"selects", "env-from", "service-account", "binds"}
 OUTSIDE_EDGES = {"calls", "uses", "releases", "builds"}
-UNSHOWN = {"was", "step_changes", "steps", "path", "doc", "profiles"}
+UNSHOWN = {"was", "was_title", "step_changes", "steps", "path", "doc", "profiles"}
 SIDE = {"same": "both", "changed": "both", "added": "after", "removed": "before"}
 KIND_LANE = {"target": "target", "cluster": "target", "pipeline": "deploy", "stage": "deploy",
              "image": "build", "docker-stage": "build"}
@@ -240,7 +240,7 @@ def _path(view, nodes, side):
             if rank[dst] <= rank[src] < len(ids):
                 rank[dst] = rank[src] + 1
     ordered = sorted(ids, key=lambda i: (rank[i], ids.index(i)))
-    return [[nodes[i].title, nodes[i].status] for i in ordered]
+    return [[nodes[i].title_on(side), nodes[i].status] for i in ordered]
 
 
 def _excerpt(node, texts):

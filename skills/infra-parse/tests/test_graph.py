@@ -285,6 +285,33 @@ class PathToProd(unittest.TestCase):
             self.assertIn(edge, path)
         self.assertNotIn("workflow:app-a-build-main.yml/tag", {e for pair in path for e in pair})
 
+    def test_an_added_stage_keeps_the_old_final_target_on_the_path(self):
+        # Given
+        freeze = """---
+apiVersion: deploy.cloud.google.com/v1
+kind: DeployPolicy
+metadata:
+  name: freeze-b
+selectors:
+  - target:
+      id: target-b
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            sides = []
+            for name, pipeline in (("base", THREE_STAGES.replace("    - targetId: target-c\n", "")),
+                                   ("head", THREE_STAGES)):
+                root = Path(tmp) / name
+                (root / "deploy").mkdir(parents=True)
+                (root / "deploy/pipeline.yaml").write_text(pipeline + freeze)
+                sides.append(graph.build(root, Vars.empty()))
+
+            # When
+            path = {(e.src, e.dst) for e in graph.path_to_prod(graph.diff(*sides))}
+
+        # Then
+        self.assertIn(("policy:freeze-b", "target:target-b"), path)
+        self.assertIn(("pipeline:shop/stage2", "target:target-b"), path)
+
     def test_through_a_composite_action(self):
         # Given
         with tempfile.TemporaryDirectory() as tmp:

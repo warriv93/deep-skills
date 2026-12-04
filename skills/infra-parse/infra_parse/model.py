@@ -18,6 +18,9 @@ class Node:
     def but(self, **changes):
         return replace(self, **changes)
 
+    def title_on(self, side) -> str:
+        return self.attrs.get("was_title", self.title) if side == "before" else self.title
+
     def on(self, side) -> Optional[Dict[str, Any]]:
         if self.status == ABSENT[side]:
             return None

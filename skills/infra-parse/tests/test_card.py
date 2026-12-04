@@ -81,6 +81,8 @@ class Card(unittest.TestCase):
         self.assertTrue(any("devtest" in t for t in before))
         self.assertFalse(any("devtest" in t for t in after))
         self.assertIn(["3. target-prod", "added"], card["path"]["a"])
+        self.assertIn(["2. target-prod", "changed"], card["path"]["b"])
+        self.assertIn(["2. target-demo", "changed"], card["path"]["a"])
         self.assertEqual("fire", card["schedule"]["rules"][0]["kind"])
 
     def test_schedule_grid_per_side(self):
