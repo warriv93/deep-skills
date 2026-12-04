@@ -64,6 +64,13 @@ def _named(field, names, first):
     return field
 
 
+def to_sheet(rules, zone=None) -> dict:
+    if not rules:
+        return {"rows": [], "notes": []}
+    rows, notes = _rows(rules, zone or display_zone(rules))
+    return {"rows": rows, "notes": notes}
+
+
 def display_zone(rules) -> str:
     zones = [_zone_name(r.tz) for r in rules]
     if len(set(zones)) == 1:

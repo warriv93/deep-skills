@@ -4,6 +4,7 @@ import re
 from dataclasses import dataclass, field
 
 from ..model import Edge
+from .schedule import display_zone, to_sheet
 
 LANES = (("trigger", "Triggers"), ("ci", "GitHub Actions"), ("build", "Artifacts"), ("deploy", "Cloud Deploy"),
          ("guard", "Guards"), ("target", "Environments"))
@@ -34,7 +35,7 @@ def to_card(diffed, holes, path_edges, apps=None, texts=None) -> dict:
     card = {
         "views": views,
         "path": {"b": _path(views[0], nodes, "before"), "a": _path(views[0], nodes, "after")},
-        "schedule": [_rule(r) for r in diffed.rules],
+        "schedule": _schedule(diffed, compared=apps is None),
         "holes": [h.__dict__ for h in holes],
     }
     if apps is not None:
@@ -72,6 +73,21 @@ def _node(node, placed, texts):
 
 def _edge(edge):
     return {"from": edge.src, "to": edge.dst, "kind": edge.kind, "label": edge.label, "in": SIDE[edge.status]}
+
+
+def _schedule(diffed, compared):
+    sides = ("before", "after") if compared else ("after",)
+    rules = {side: _rules_on(diffed, side) for side in sides}
+    every = [r for side in sides for r in rules[side]]
+    zone = display_zone(every) if every else "UTC"
+    out = {"zone": zone, "rules": [_rule(r) for r in diffed.rules]}
+    out.update({side: to_sheet(rules[side], zone) for side in sides})
+    return out
+
+
+def _rules_on(diffed, side):
+    found = [r for n in diffed.nodes for r in ((n.on(side) or {}).get("schedule") or ())]
+    return list(dict.fromkeys(found))
 
 
 def _rule(rule):

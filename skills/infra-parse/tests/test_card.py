@@ -3,7 +3,13 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from infra_parse import graph
+from infra_parse.emit.card import to_card
+from infra_parse.emit.schedule import to_sheet
+from infra_parse.vars import Vars
+
 from .test_flow_change import FIXTURES, committed, run
+from .test_graph import build
 
 PROPERTIES = "{app}/conf/{profile}/deploy.properties"
 MAIN = ".github/workflows/app-a-build-main.yml"
@@ -75,7 +81,36 @@ class Card(unittest.TestCase):
         self.assertTrue(any("devtest" in t for t in before))
         self.assertFalse(any("devtest" in t for t in after))
         self.assertIn(["3. target-prod", "added"], card["path"]["a"])
-        self.assertEqual("fire", card["schedule"][0]["kind"])
+        self.assertEqual("fire", card["schedule"]["rules"][0]["kind"])
+
+    def test_schedule_grid_per_side(self):
+        # Given
+        schedule = card_of(FIXTURES / "app-a")["schedule"]
+
+        # Then
+        self.assertEqual("Europe/Stockholm", schedule["zone"])
+        self.assertEqual(["", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"], schedule["after"]["rows"][0])
+        self.assertIn(["03:00", "ships", "ships", "ships", "ships", "–", "–", "–"], schedule["after"]["rows"])
+        base_rules = build("app-a", "base").rules
+        self.assertEqual(to_sheet(base_rules, "Europe/Stockholm"), schedule["before"])
+        self.assertEqual([], schedule["after"]["notes"])
+
+    def test_schedule_before_comes_from_the_base(self):
+        # Given
+        with tempfile.TemporaryDirectory() as tmp:
+            sides = []
+            for name, hour in (("base", 2), ("head", 5)):
+                workflow = Path(tmp) / name / ".github/workflows/nightly.yml"
+                workflow.parent.mkdir(parents=True)
+                workflow.write_text("on:\n  schedule:\n    - cron: '0 %d * * *'\njobs: {}\n" % hour)
+                sides.append(graph.build(workflow.parents[2], Vars.empty()))
+
+            # When
+            schedule = to_card(graph.diff(*sides), [], [])["schedule"]
+
+        # Then
+        self.assertEqual("02:00", schedule["before"]["rows"][1][0])
+        self.assertEqual("05:00", schedule["after"]["rows"][1][0])
 
     def test_changed_apps_only(self):
         # Given
@@ -105,6 +140,8 @@ class Card(unittest.TestCase):
 
         # Then
         self.assertEqual(["apps/app-a", "apps/app-b"], card["apps"])
+        self.assertNotIn("before", card["schedule"])
+        self.assertTrue(card["schedule"]["after"]["rows"])
         self.assertTrue(all(n["in"] == "both" for v in card["views"] for n in v["nodes"]))
         self.assertTrue(any("app-b" in n["id"] for n in view(card, "flow")["nodes"]))
 
