@@ -2,13 +2,14 @@ import contextlib
 import io
 import json
 import shutil
-import subprocess
 import tempfile
 import unittest
 from pathlib import Path
 
 from infra_parse import cli, flow_change, graph
 from infra_parse.vars import Vars
+
+from .git_fixture import committed_repo
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
 
@@ -18,12 +19,7 @@ def built(repo):
 
 
 def committed(tmp, base, head):
-    repo = Path(tmp) / "repo"
-    shutil.copytree(base, repo)
-    git = ["git", "-C", str(repo), "-c", "user.email=t@example.com", "-c", "user.name=t"]
-    subprocess.run(git[:3] + ["init", "-q"], check=True)
-    subprocess.run(git + ["add", "-A"], check=True)
-    subprocess.run(git + ["commit", "-qm", "base"], check=True)
+    repo = committed_repo(tmp, base)
     shutil.rmtree(repo / ".github")
     for item in Path(head).iterdir():
         target = repo / item.name

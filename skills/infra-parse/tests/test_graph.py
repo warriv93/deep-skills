@@ -1,5 +1,4 @@
 import shutil
-import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -7,6 +6,8 @@ from pathlib import Path
 from infra_parse import graph, snapshot
 from infra_parse.model import TimeRule
 from infra_parse.vars import Vars
+
+from .git_fixture import committed_repo
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
 PROPERTIES = "{app}/conf/{profile}/deploy.properties"
@@ -166,12 +167,7 @@ class Snapshot(unittest.TestCase):
     def test_base_tree_reads_ref_without_touching_worktree(self):
         # Given
         with tempfile.TemporaryDirectory() as tmp:
-            repo = Path(tmp) / "repo"
-            shutil.copytree(FIXTURES / "rename-only" / "base", repo)
-            git = ["git", "-C", str(repo), "-c", "user.email=t@example.com", "-c", "user.name=t"]
-            subprocess.run(git[:3] + ["init", "-q"], check=True)
-            subprocess.run(git + ["add", "-A"], check=True)
-            subprocess.run(git + ["commit", "-qm", "base"], check=True)
+            repo = committed_repo(tmp, FIXTURES / "rename-only" / "base")
             workflow = repo / ".github/workflows/ship.yml"
             workflow.write_text("name: edited\n")
 
