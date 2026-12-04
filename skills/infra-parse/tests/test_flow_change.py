@@ -106,6 +106,12 @@ class Cli(unittest.TestCase):
         self.assertEqual([], card["holes"])
         self.assertIn("apps", card)
 
+    def test_mermaid_without_base_maps_the_repo(self):
+        code, out = run(FIXTURES / "orphan" / "head", "--emit", "mermaid")
+        self.assertEqual(0, code)
+        self.assertIn("```mermaid", out)
+        self.assertNotIn("**Before**", out)
+
     def test_every_emit_runs(self):
         for emit in ("changed", "mermaid", "schedule", "card"):
             code, _ = run(FIXTURES / "orphan" / "head", "--vars", "{app}/conf/{profile}/deploy.properties",

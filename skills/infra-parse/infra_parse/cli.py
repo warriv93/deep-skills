@@ -49,7 +49,7 @@ def _changed(diffed, args):
 
 
 def _mermaid(diffed, args):
-    return mermaid.to_markdown(diffed)
+    return mermaid.to_markdown(diffed, compared=args.base is not None)
 
 
 def _schedule(diffed, args):

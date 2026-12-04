@@ -139,16 +139,22 @@ class Diagram:
         return [main, second.turned()]
 
 
-def to_markdown(diffed: Graph) -> str:
+def to_markdown(diffed: Graph, compared=True) -> str:
     flows = [Flow(diffed, members) for members in _components(diffed)]
-    flows = [flow for flow in flows if flow.changed()]
+    loose = [WorkflowFlow(diffed, w) for w in _unreleased_workflows(diffed, flows)]
+    if compared:
+        flows = [flow for flow in flows + loose if flow.changed()]
+    else:
+        flows = flows or loose
     if not flows:
         return ""
     parts = []
     for flow in flows:
         if len(flows) > 1:
             parts.append("**%s**" % flow.name())
-        for side in SIDES:
+        if not compared:
+            parts.append(_fenced(flow.view("After")))
+        for side in SIDES if compared else ():
             parts.append("**%s**\n\n%s" % (side, _fenced(flow.view(side))))
     parts.append(LEGEND)
     return "\n\n".join(parts)
@@ -166,6 +172,11 @@ def _components(diffed):
         if node.kind == "pipeline":
             by_folder[node.attrs.get("dir") or node.id].append(node)
     return [sorted(pipelines, key=lambda p: p.id) for _, pipelines in sorted(by_folder.items())]
+
+
+def _unreleased_workflows(diffed, flows):
+    drawn = {w for flow in flows for w in flow.workflows}
+    return sorted(n.id for n in diffed.nodes if n.kind == "workflow" and n.id not in drawn)
 
 
 class Flow:
@@ -203,15 +214,44 @@ class Flow:
             yield from self._jobs_behind(users, seen)
 
     def _members(self):
+        targets = {"target:%s" % attrs["targetId"] for n in self.diffed.nodes
+                   if n.kind == "stage" and n.attrs["pipeline"] in self.pipeline_ids
+                   for attrs in (n.on("before"), n.on("after")) if attrs}
         for node in self.diffed.nodes:
             owner = node.attrs.get("pipeline") if node.kind == "stage" else node.attrs.get("workflow")
-            if (node.id in self.pipeline_ids or node.id in self.workflows or owner in self.pipeline_ids
+            if (node.id in self.pipeline_ids or node.id in self.workflows or node.id in targets or owner in self.pipeline_ids
                     or owner in self.workflows or (node.kind in ("automation", "policy") and self._guards(node.id))):
                 yield node
 
     def _guards(self, node_id):
         kinds = {"automates", "guards"}
         return any(e.src == node_id and e.kind in kinds and e.dst in self.pipeline_ids for e in self.diffed.edges)
+
+
+class WorkflowFlow:
+    def __init__(self, diffed, workflow_id):
+        self.diffed = diffed
+        self.workflow = diffed.node(workflow_id)
+
+    def name(self):
+        return self.workflow.id.split(":", 1)[1]
+
+    def changed(self):
+        return any(n.status != "same" for n in self._members())
+
+    def view(self, side) -> Diagram:
+        view = _View(self, side)
+        if view._present(self.workflow):
+            view._draw_jobs(self.workflow)
+        return Diagram(tuple(view.boxes.values()), tuple(view.links))
+
+    @property
+    def nodes(self):
+        return {n.id: n for n in self.diffed.nodes}
+
+    def _members(self):
+        return [self.workflow] + [n for n in self.diffed.nodes if n.attrs.get("workflow") == self.workflow.id
+                                  and n.kind in ("trigger", "job")]
 
 
 class _View:
@@ -297,14 +337,31 @@ class _View:
                 found += self._releases(used.dst, seen + (owner,))
         return found
 
+    def _draw_jobs(self, workflow):
+        jobs = self._children(workflow.id, "job")
+        box = self._box(workflow.id, self.flow.name(), status=self._workflow_status(workflow, jobs))
+        for trigger in self._children(workflow.id, "trigger"):
+            self._link(self._trigger_box(trigger), box)
+        shown = {job.id: self._box(job.id, job.id.rsplit("/", 1)[1], status=job.status) for job in jobs}
+        for job in jobs:
+            needs = [e.src for e in self._edges("needs", dst=job.id) if e.src in shown]
+            for need in needs:
+                self._link(shown[need], shown[job.id])
+            if not needs:
+                self._link(box, shown[job.id])
+
+    def _trigger_box(self, trigger):
+        attrs = self._attrs(trigger)
+        branches = (attrs.get("filter") or {}).get("branches") or []
+        text = "%s → %s" % (attrs["event"], ", ".join(map(str, branches))) if branches else attrs["event"]
+        return self._box(trigger.id, text, "stadium", status=trigger.status)
+
     def _stadium(self, workflow_id):
         triggers = self._children(workflow_id, "trigger")
         push = next((t for t in triggers if self._attrs(t).get("event") == "push"), triggers[0] if triggers else None)
         if push is None:
             return self._box(("entry", workflow_id), "trigger", "stadium")
-        branches = (self._attrs(push).get("filter") or {}).get("branches") or []
-        text = "%s → %s" % (self._attrs(push)["event"], ", ".join(branches)) if branches else self._attrs(push)["event"]
-        return self._box(push.id, text, "stadium", status=push.status)
+        return self._trigger_box(push)
 
     def _workflow_status(self, node, jobs):
         if node.status in ("added", "removed"):
@@ -389,10 +446,17 @@ class _View:
 
     def _stage_label(self, attrs, target):
         label = "Target %s · %s" % (attrs["targetId"], "+".join(attrs.get("profiles") or []))
-        cluster = (target.attrs.get("cluster") if target and not target.ext else "") or ""
-        return label + ("<br/>on the %s cluster" % cluster if cluster else "")
+        shown = self._attrs(target) if target and not target.ext else {}
+        cluster = shown.get("cluster") or ""
+        label += "<br/>on the %s cluster" % cluster if cluster else ""
+        return label + ("<br/>needs approval" if shown.get("requireApproval") is True else "")
 
     def _stage_status(self, stage):
+        status = self._stage_move(stage)
+        target = self.flow.nodes.get("target:%s" % self._attrs(stage)["targetId"])
+        return "changed" if status == "same" and target is not None and target.status != "same" else status
+
+    def _stage_move(self, stage):
         key = self._key(stage)
         across = _View(self.flow, self.other)
         others = {across._key(s) for p in self.flow.pipelines for s in across._stages(p)}

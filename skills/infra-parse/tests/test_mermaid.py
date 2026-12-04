@@ -91,7 +91,9 @@ def hand_made(name):
 
 class PathToProd(unittest.TestCase):
     def test_app_a_matches_hand_made_section(self):
-        self.assertEqual(hand_made("pr-body-601.md"), sections(emitted("app-a")))
+        pipeline_flow, workflow_flow = emitted("app-a").split("\n\n**app-a-run-e2e.yml**\n\n")
+        self.assertEqual(hand_made("pr-body-601.md"), sections(pipeline_flow))
+        self.assertIn("push → main", sections(workflow_flow)["After"])
 
     def test_app_b_matches_hand_made_section(self):
         self.assertEqual(hand_made("pr-body-597.md"), sections(emitted("app-b")))
@@ -144,6 +146,52 @@ class Shapes(unittest.TestCase):
 
         # Then
         self.assertIn("Target target-staging", markdown.split("**After**")[1])
+
+
+class EveryFlowChangeDraws(unittest.TestCase):
+    def test_a_target_only_change(self):
+        for before, after in ((released(cluster="cluster-a"), released(cluster="cluster-b")),
+                              (released(approval="false"), released(approval="true"))):
+            with self.subTest(after=after["deploy/pipeline.yaml"][-60:]):
+                # When
+                shown = sections(drawn(before, after))
+
+                # Then
+                for side in ("Before", "After"):
+                    live = [status for label, (status, _) in shown[side].items() if "Target target-live" in label]
+                    self.assertEqual(["changed"], live, side)
+
+    def test_a_workflow_only_trigger_change(self):
+        # When
+        markdown = drawn({".github/workflows/ci.yml": GHA_ONLY % "main"},
+                         {".github/workflows/ci.yml": GHA_ONLY % "develop"})
+
+        # Then
+        shown = sections(markdown)
+        self.assertEqual(("changed", False), shown["After"]["push → develop"])
+        self.assertEqual(("changed", False), shown["Before"]["push → main"])
+        self.assertIn("test", shown["After"])
+        self.assertIn("lint", shown["Before"])
+
+
+class WithoutBase(unittest.TestCase):
+    def test_draws_the_current_flow_once(self):
+        # When
+        markdown = drawn({}, released(), compared=False)
+
+        # Then
+        self.assertNotIn("**Before**", markdown)
+        self.assertNotIn("**After**", markdown)
+        self.assertEqual(1, markdown.count("```mermaid"))
+        self.assertIn("Target target-live", markdown)
+        self.assertEqual({"same"}, {status for status, _ in sections("**After**\n" + markdown)["After"].values()})
+
+    def test_a_repo_without_pipelines_draws_its_workflows(self):
+        # When
+        markdown = drawn({}, {".github/workflows/ci.yml": GHA_ONLY % "main"}, compared=False)
+
+        # Then
+        self.assertIn("push → main", markdown)
 
 
 if __name__ == "__main__":
