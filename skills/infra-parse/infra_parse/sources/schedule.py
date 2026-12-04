@@ -71,13 +71,4 @@ def _moment(window, side):
     return " ".join(str(v) for v in (date, time) if v)
 
 
-def _cron_job(doc):
-    spec = doc.get("spec") or {}
-    if not spec.get("schedule"):
-        return []
-    meta = doc.get("metadata") or {}
-    source = "k8s:CronJob/%s/%s" % (meta.get("namespace") or "default", meta.get("name"))
-    return [TimeRule(source, "fire", str(spec.get("timeZone") or "UTC"), str(spec["schedule"]))]
-
-
-READERS = {"Automation": _automation, "DeployPolicy": _policy, "CronJob": _cron_job}
+READERS = {"Automation": _automation, "DeployPolicy": _policy}

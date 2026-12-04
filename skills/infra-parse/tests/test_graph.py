@@ -152,6 +152,29 @@ class Schedules(unittest.TestCase):
     def test_cron_job(self):
         self.assertIn(TimeRule("k8s:CronJob/jobs/shop-cleanup", "fire", "Etc/UTC", "*/30 * * * *"), self.rules)
 
+    def test_cron_job_rule_attaches_to_its_resolved_object(self):
+        # Given
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = repo_with(tmp, {
+                "env/prod.env": "NAME=web\nAT=0 4 * * *\n",
+                "deploy/cleanup.yaml": """
+                    apiVersion: batch/v1
+                    kind: CronJob
+                    metadata:
+                      name: '{{NAME}}-cleanup'
+                    spec:
+                      schedule: '{{AT}}'
+                    """,
+            })
+
+            # When
+            built = graph.build(repo, Vars.from_patterns(repo, ["env/{profile}.env"]))
+
+        # Then
+        rule = TimeRule("k8s:CronJob/default/web-cleanup", "fire", "UTC", "0 4 * * *")
+        self.assertEqual((rule,), built.rules)
+        self.assertEqual((rule,), built.node("k8s:CronJob/default/web-cleanup").attrs["schedule"])
+
 
 class Diff(unittest.TestCase):
     def test_statuses_across_sides(self):

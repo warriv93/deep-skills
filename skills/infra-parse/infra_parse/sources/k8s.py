@@ -1,6 +1,6 @@
 from pathlib import Path
 
-from ..model import Edge, Graph, Node
+from ..model import Edge, Graph, Node, TimeRule
 from ..vars import Vars
 from ..yaml_docs import files, parse
 
@@ -14,7 +14,7 @@ WORKLOAD_POD = ("spec", "template", "spec")
 
 def read(repo, vars):
     repo = Path(repo)
-    nodes, edges, declaring = {}, [], {}
+    nodes, edges, declaring, rules = {}, [], {}, []
     for path in files(repo, ["**/*.yaml", "**/*.yml"]):
         rel = path.relative_to(repo).as_posix()
         text = _text(path)
@@ -25,10 +25,11 @@ def read(repo, vars):
             for doc in parse(rendered):
                 if _is_object(doc):
                     _object(doc, rel, profile, nodes, edges)
+                    rules.extend(_cron_rules(doc))
         if len(edges) > declared:
             declaring[rel] = Node("file:%s" % rel, "file", title=rel, excerpt=rel, attrs={"path": rel})
     _selector_edges(nodes.values(), edges)
-    return Graph(tuple(nodes.values()) + tuple(declaring.values()), tuple(edges))
+    return Graph(tuple(nodes.values()) + tuple(declaring.values()), tuple(edges), tuple(dict.fromkeys(rules)))
 
 
 def _text(path):
@@ -69,6 +70,15 @@ def _object(doc, rel, profile, nodes, edges):
                              "doc": known.attrs["doc"] if known else doc})
     edges.append(Edge("file:%s" % rel, oid, "declares", label=profile))
     edges.extend(_reference_edges(oid, doc, namespace))
+
+
+def _cron_rules(doc):
+    spec = doc.get("spec") or {}
+    if doc["kind"] != "CronJob" or not spec.get("schedule"):
+        return []
+    meta = doc["metadata"]
+    return [TimeRule(object_id("CronJob", meta.get("namespace"), meta["name"]), "fire", str(spec.get("timeZone") or "UTC"),
+                     str(spec["schedule"]))]
 
 
 def _reference_edges(oid, doc, namespace):
