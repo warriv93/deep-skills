@@ -13,8 +13,24 @@ from .flow_fixture import blocks, emitted
 
 COLUMN = 830
 MINIMUM = 90
-MMDC = ["mmdc"] if shutil.which("mmdc") else ["npx", "--yes", "@mermaid-js/mermaid-cli@11"]
+NPX_MMDC = ["npx", "--yes", "@mermaid-js/mermaid-cli@11"]
 NUMBER = r"-?\d+(?:\.\d+)?"
+
+
+def mmdc_command(version):
+    return ["mmdc"] if version and version.strip().lstrip("v").split(".")[0] == "11" else NPX_MMDC
+
+
+def installed_mmdc_version():
+    if not shutil.which("mmdc"):
+        return None
+    try:
+        return subprocess.run(["mmdc", "--version"], capture_output=True, text=True, timeout=120).stdout
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+
+MMDC = mmdc_command(installed_mmdc_version())
 
 
 def render(source, workdir):
@@ -77,6 +93,13 @@ class Legibility(unittest.TestCase):
                 with self.subTest(fixture=name, diagram=number), tempfile.TemporaryDirectory() as tmp:
                     svg = render(source, Path(tmp))
                     self.assertGreaterEqual(smallest_node_at_column_width(svg), MINIMUM)
+
+
+class Renderer(unittest.TestCase):
+    def test_only_mermaid_cli_11_runs_from_the_path(self):
+        self.assertEqual(["mmdc"], mmdc_command("11.4.2\n"))
+        self.assertEqual(NPX_MMDC, mmdc_command("10.9.1\n"))
+        self.assertEqual(NPX_MMDC, mmdc_command(None))
 
 
 class Fit(unittest.TestCase):
