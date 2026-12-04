@@ -98,6 +98,36 @@ class Build(unittest.TestCase):
         # Then
         self.assertFalse(built.node("k8s:Service/default/web").ext)
 
+    def test_skaffold_globs_resolve_beside_the_config_first(self):
+        # Given
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = repo_with(tmp, {
+                "service.yaml": SERVICE % "stray",
+                "apps/web/kubernetes/skaffold.yaml": SKAFFOLD,
+                "apps/web/kubernetes/service.yaml": SERVICE % "web",
+            })
+
+            # When
+            built = graph.build(repo, Vars.empty())
+
+        # Then
+        rendered = {e.dst for e in built.out_edges("skaffold:apps/web/kubernetes/skaffold.yaml#prod", "renders")}
+        self.assertEqual({"file:apps/web/kubernetes/service.yaml"}, rendered)
+        self.assertEqual("apps/web", built.node("skaffold:apps/web/kubernetes/skaffold.yaml#prod").attrs["app"])
+
+    def test_a_skaffold_config_at_the_repo_root(self):
+        # Given
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = repo_with(tmp, {"skaffold.yaml": SKAFFOLD, "service.yaml": SERVICE % "web"})
+
+            # When
+            built = graph.build(repo.resolve(), Vars.empty())
+
+        # Then
+        profile = built.node("skaffold:skaffold.yaml#prod")
+        self.assertEqual((".", "."), (profile.attrs["dir"], profile.attrs["app"]))
+        self.assertEqual(["file:service.yaml"], [e.dst for e in built.out_edges(profile.id, "renders")])
+
 
 class Schedules(unittest.TestCase):
     def setUp(self):
@@ -290,6 +320,14 @@ class Listing(unittest.TestCase):
                     self.assertEqual(2, raised.exception.code)
 
 
+SERVICE = "apiVersion: v1\nkind: Service\nmetadata:\n  name: %s\n"
+SKAFFOLD = """apiVersion: skaffold/v4beta6
+kind: Config
+profiles:
+  - name: prod
+    manifests:
+      rawYaml: [./service.yaml]
+"""
 PIPELINE = """apiVersion: deploy.cloud.google.com/v1
 kind: DeliveryPipeline
 metadata:

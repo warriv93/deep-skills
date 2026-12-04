@@ -1,3 +1,4 @@
+import posixpath
 from pathlib import Path
 
 from ..model import Edge, Graph, Node
@@ -19,7 +20,7 @@ def read(repo, vars):
             globs = shared + _globs(profile.get("manifests"))
             nodes.append(Node(pid, "profile", title=name, lane="deploy", excerpt=rel, attrs={
                 "dir": folder.relative_to(repo).as_posix(),
-                "app": folder.parent.relative_to(repo).as_posix(),
+                "app": folder.parent.relative_to(repo).as_posix() if folder != repo else ".",
                 "profile": name,
                 "manifests": globs,
             }))
@@ -41,7 +42,7 @@ def _globs(manifests):
 
 def _match(repo, folder, glob):
     local = folder.relative_to(repo).as_posix()
-    for pattern in (glob, "%s/%s" % (local, glob)):
+    for pattern in (posixpath.normpath(posixpath.join(local, glob)), glob):
         found = files(repo, [pattern])
         if found:
             return [p.relative_to(repo).as_posix() for p in found]
