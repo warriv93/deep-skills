@@ -16,6 +16,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+import tempfile
 import urllib.parse
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
@@ -352,7 +353,7 @@ def cmd_approve(p, args):
     print(f"APPROVED {len(picked)}")
 
 
-MERGE_RESULTS = {1: "CONTRACT-CHANGED", 2: "CONFLICT", 3: "RED", 4: "INSTALL-FAILED", 5: "EMPTY", 6: "DIRTY"}
+MERGE_RESULTS = {1: "CONTRACT-CHANGED", 2: "CONFLICT", 3: "RED", 4: "INSTALL-FAILED", 5: "EMPTY", 6: "DIRTY", 7: "REVERTS"}
 LAND_RESULTS = {1: "NOT-MERGED"}
 
 
@@ -383,12 +384,14 @@ def cmd_merge(p, args):
       EMPTY <id>                               story/<id> has no commit beyond the milestone's branch; nothing merged
       DIRTY <id> <worktree>                    story/<id>'s worktree has uncommitted changes; nothing merged
       CONFLICT <id> <n>                        rebase aborted; n = conflicts so far
+      REVERTS <id> <sha> <path>                per file story/<id> puts back as it was before a sibling story's
+                                               merged commit <sha> changed it; nothing merged
       RED <id> <cmd> + the log's last 40 lines merge undone (reset --hard to the branch's tip before it)
       INSTALL-FAILED <id> <cmd> + the log's last 40 lines   quality.install failed; merge undone
       CONTRACT-CHANGED <digest> <repo>: <cmd>  not approved on this machine (`approve`); nothing merged
     Several ids, or --land, are a queue merged in order, each printing its line; --land runs `land` (--next passed on)
     on each MERGED before the next id. The first result other than MERGED stops the queue, which exits as that step did:
-      STOPPED <id> <EMPTY|DIRTY|CONFLICT|RED|INSTALL-FAILED|CONTRACT-CHANGED|NOT-MERGED|ERROR: <why>>
+      STOPPED <id> <EMPTY|DIRTY|CONFLICT|REVERTS|RED|INSTALL-FAILED|CONTRACT-CHANGED|NOT-MERGED|ERROR: <why>>
       PENDING <ids> | PENDING -                   the ids it never reached
     A milestone another person owns is refused unless --force.
     """
@@ -417,7 +420,7 @@ def cmd_merge(p, args):
 
 def merge_story(p, target, force):
     """`merge` of one story, exiting with its result's code: 1 CONTRACT-CHANGED, 2 CONFLICT, 3 RED, 4 INSTALL-FAILED,
-    5 EMPTY, 6 DIRTY."""
+    5 EMPTY, 6 DIRTY, 7 REVERTS."""
     mid, _, sid = target.rpartition("/")
     require_owner(p, ref_of(p.data, p.story(sid, mid or None)[0]), force)
     m, s = p.story(sid, mid or None)  # claiming pulls, which replaces p.data
@@ -443,6 +446,10 @@ def merge_story(p, target, force):
         p.save()
         print(f"CONFLICT {s['id']} {s['conflicts']}")
         sys.exit(2)
+    reverts = reverted_siblings(p, m, s, branch, story_branch)
+    if reverts:
+        print("\n".join(f"REVERTS {s['id']} {r}" for r in reverts))
+        sys.exit(7)
     commits = git_commits(p, ["--end-of-options", f"{branch}..{story_branch}"])
     before = git(p, "rev-parse", "HEAD", cwd=cwd).stdout.strip()
     git(p, "merge", "--ff-only", "--end-of-options", story_branch, cwd=cwd)
@@ -476,6 +483,33 @@ def merge_story(p, target, force):
     print(f"MERGED {s['id']} {len(commits)} commits; ready: {' '.join(p.ready(m)) or '-'}")
     for note in out_of_scope(p, m, s):
         print(f"OUT-OF-SCOPE {s['id']} {note}")
+
+
+def reverted_siblings(p, m, s, branch, story_branch):
+    """`<sha> <path>` for each file a commit of another done story of m changed that story_branch changes back: the
+    commit's change to that file no longer applies on branch, yet applies again on story_branch. A story squashed onto
+    a branch that moved under it carries a tree without the sibling's work, and its tests may have gone with it."""
+    shas = [commit_sha(c["sha"]) for o in m.get("stories", []) if o["id"] != s["id"] and o.get("status") == "done"
+            for _, c in story_commits(o)]
+    shas = [x for x in shas if git(p, "merge-base", "--is-ancestor", x, branch, check=False).returncode == 0]
+    if not shas:
+        return []
+    found = []
+    with tempfile.TemporaryDirectory() as tmp:
+        index = {}
+        for name, ref in (("branch", branch), ("story", story_branch)):
+            index[ref] = {**os.environ, "GIT_INDEX_FILE": os.path.join(tmp, name)}
+            subprocess.run(git_argv("read-tree", "--end-of-options", ref), cwd=p.repo, env=index[ref], check=True)
+
+        def applies(ref, patch, path):
+            return subprocess.run(git_argv("apply", "--cached", "--check", f"--include={path}", "-"), cwd=p.repo,
+                                  env=index[ref], input=patch, capture_output=True).returncode == 0
+        for sha in shas:
+            patch = git(p, "diff", "--binary", f"{sha}^", sha).stdout.encode()
+            for path in git(p, "diff", "--name-only", "-z", f"{sha}^", sha).stdout.split("\0"):
+                if path and not applies(branch, patch, path) and applies(story_branch, patch, path):
+                    found.append(f"{sha} {path}")
+    return found
 
 
 def rebase_onto(p, story_branch, branch, cwd):

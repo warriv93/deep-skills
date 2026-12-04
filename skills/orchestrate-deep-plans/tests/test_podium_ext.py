@@ -316,6 +316,31 @@ class Merge(Run):
         s = self.milestone()["stories"][0]
         self.assertEqual((s["status"], s["attempts"]), ("working", 1))
 
+    def merge_sibling_s2(self):
+        self.data["epics"][0]["milestones"][0]["stories"][1]["deps"] = []
+        self.write()
+        tree = self.story_branch("S1")
+        commit(tree, "s1.txt", "feat: one\n\nStory: S1", text="one\n")
+        commit(self.story_branch("S2"), "lib.txt", "feat: two\n\nStory: S2", text="a\nb\nc\nd\n")
+        self.assertTrue(self.podium("merge", "S2").startswith("MERGED S2 1 commits"))
+        return tree
+
+    def test_a_story_squashed_onto_a_sibling_it_never_had_is_refused(self):
+        tree = self.merge_sibling_s2()
+        git(tree, "reset", "-q", "--soft", "feat")
+        git(tree, "commit", "-q", "-m", "feat: one\n\nStory: S1")
+        before = git(self.feature, "rev-parse", "HEAD")
+        sibling = self.milestone()["stories"][1]["commits"][0]["sha"]
+        self.assertEqual(self.podium("merge", "S1", code=7), f"REVERTS S1 {sibling} lib.txt\n")
+        self.assertEqual(git(self.feature, "rev-parse", "HEAD"), before)
+        self.assertEqual(self.milestone()["stories"][0]["status"], "todo")
+
+    def test_a_story_that_edits_a_siblings_lines_merges(self):
+        tree = self.merge_sibling_s2()
+        git(tree, "rebase", "-q", "feat")
+        commit(tree, "lib.txt", "refactor: one\n\nStory: S1", text="a\nB\nc\n")
+        self.assertTrue(self.podium("merge", "S1").startswith("MERGED S1 2 commits"))
+
     def test_an_unsynced_run_runs_its_contract_without_approval(self):
         marker = os.path.join(self.tmp, "ran")
         self.data["epics"][0]["milestones"][0]["quality"]["contract"] = [{"cmd": f"echo >> {marker}"}]
