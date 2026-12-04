@@ -1,0 +1,121 @@
+import unittest
+from pathlib import Path
+
+from infra_parse import graph, holes
+from infra_parse.vars import Vars
+
+FIXTURES = Path(__file__).resolve().parent / "fixtures"
+PROPERTIES = "{app}/conf/{profile}/deploy.properties"
+
+
+def built(path):
+    return graph.build(path, Vars.from_patterns(path, (PROPERTIES,)))
+
+
+def found(name, rule):
+    fixture = FIXTURES / name
+    if (fixture / "head").is_dir():
+        diffed = graph.diff(built(fixture / "base"), built(fixture / "head"))
+    else:
+        diffed = graph.diff(None, built(fixture))
+    return [h for h in holes.find(diffed) if h.rule == rule]
+
+
+class Holes(unittest.TestCase):
+    def test_needs_skips_producer(self):
+        # When
+        raised = found("holes/needs-skips-producer", "needs_skips_producer")
+
+        # Then
+        self.assertEqual(["workflow:release.yml/deploy"], [h.node_id for h in raised])
+        self.assertIn("deploy", raised[0].text)
+        self.assertIn("tag", raised[0].text)
+
+    def test_orphaned_profile(self):
+        # When
+        raised = found("holes/orphaned-profile", "orphaned")
+
+        # Then
+        self.assertEqual(["k8s:Deployment/store/shop", "k8s:Service/store/shop"], sorted(h.node_id for h in raised))
+        for hole in raised:
+            self.assertIn("cluster-prod", hole.text)
+            self.assertIn("store", hole.text)
+        self.assertEqual(["Deployment", "Service"], sorted(h.text.split()[0] for h in raised))
+
+    def test_app_a_has_no_orphan(self):
+        # When
+        raised = found("app-a", "orphaned")
+
+        # Then
+        self.assertEqual([], raised)
+
+    def test_permissions_widened(self):
+        # When
+        raised = found("holes/permissions-widened", "permissions_widened")
+
+        # Then
+        self.assertEqual(["workflow:release.yml/publish"], [h.node_id for h in raised])
+        self.assertIn("contents: read -> write", raised[0].text)
+
+    def test_narrowed_permissions_raise_nothing(self):
+        # Given
+        fixture = FIXTURES / "holes" / "permissions-widened"
+
+        # When
+        diffed = graph.diff(built(fixture / "head"), built(fixture / "base"))
+
+        # Then
+        self.assertEqual([], [h for h in holes.find(diffed) if h.rule == "permissions_widened"])
+
+    def test_secret_added(self):
+        # When
+        raised = found("holes/secret-added", "secret_added")
+
+        # Then
+        by_node = {h.node_id: h.text for h in raised}
+        self.assertEqual(["k8s:Deployment/default/web", "workflow:release.yml/publish"], sorted(by_node))
+        self.assertIn("web-keys", by_node["k8s:Deployment/default/web"])
+        self.assertIn("SIGNING_KEY", by_node["workflow:release.yml/publish"])
+        self.assertNotIn("REGISTRY_TOKEN", by_node["workflow:release.yml/publish"])
+
+    def test_image_not_released(self):
+        # When
+        raised = found("holes/image-not-released", "image_not_released")
+
+        # Then
+        self.assertEqual(["workflow:release.yml/build"], [h.node_id for h in raised])
+        self.assertIn("web-preview", raised[0].text)
+        self.assertNotIn("web,", raised[0].text)
+
+    def test_target_outside_app(self):
+        # When
+        raised = found("holes/target-outside-app", "target_outside_app")
+
+        # Then
+        self.assertEqual(["pipeline:web-pipeline/stage2"], [h.node_id for h in raised])
+        self.assertIn("apps/api", raised[0].text)
+
+    def test_app_a_deploys_a_target_from_app_b(self):
+        # When
+        raised = found("app-a", "target_outside_app")
+
+        # Then
+        self.assertIn("target-demo", " ".join(h.text for h in raised))
+
+    def test_app_a_pushes_a_devtest_image_no_release_deploys(self):
+        # When
+        raised = found("app-a", "image_not_released")
+
+        # Then
+        self.assertIn("app-a-app-devtest", " ".join(h.text for h in raised))
+
+    def test_no_base_raises_no_change_rule(self):
+        # When
+        diffed = graph.diff(None, built(FIXTURES / "holes" / "secret-added" / "head"))
+
+        # Then
+        self.assertEqual([], [h for h in holes.find(diffed) if h.rule in ("secret_added", "permissions_widened")])
+
+
+if __name__ == "__main__":
+    unittest.main()

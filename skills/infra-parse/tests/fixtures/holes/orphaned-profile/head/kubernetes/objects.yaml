@@ -1,0 +1,23 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: shop
+  namespace: store
+spec:
+  template:
+    metadata:
+      labels:
+        app: shop
+    spec:
+      containers:
+        - name: shop
+          image: shop
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: shop
+  namespace: store
+spec:
+  selector:
+    app: shop

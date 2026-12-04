@@ -1,0 +1,11 @@
+apiVersion: skaffold/v4beta6
+kind: Config
+profiles:
+  - name: test
+    manifests:
+      rawYaml:
+        - objects.yaml
+  - name: prod
+    manifests:
+      rawYaml:
+        - objects.yaml

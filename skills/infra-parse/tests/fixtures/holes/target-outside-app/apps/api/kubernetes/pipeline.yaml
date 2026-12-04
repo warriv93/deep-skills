@@ -1,0 +1,15 @@
+apiVersion: deploy.cloud.google.com/v1
+kind: Target
+metadata:
+  name: target-api
+gke:
+  cluster: projects/example/locations/europe-west1/clusters/cluster-prod
+---
+apiVersion: deploy.cloud.google.com/v1
+kind: DeliveryPipeline
+metadata:
+  name: api-pipeline
+serialPipeline:
+  stages:
+    - targetId: target-api
+      profiles: [prod]
