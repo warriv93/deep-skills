@@ -23,17 +23,18 @@ If it doesn't count, find the **run recipe**: how this repo boots in dev, where 
 
 For login and data, prefer what the repo already has: dev users in its docs or seed data, or an existing Playwright/e2e setup with fake-auth fixtures and API mocks. With such a setup, write a throwaway spec that uses those fixtures and calls `page.screenshot({ path })` with scratchpad paths, run it through the repo's e2e command, and delete it afterwards. That replaces the MCP capture in section 3, but the subagent check there still applies.
 
-Start the app in the background, logging to a file. Poll its URL until it answers, for at most 10 minutes. If the recipe needs secrets, a VPN or a cluster port-forward you can't set up, or the boot fails, skip the screenshots and name the blocker in the report. Once you're done, stop what you started and leave anything that was already running.
+Start the app with `~/.claude/skills/deep-qa/scripts/with-services.py --state <scratchpad>/services --service <name> --cmd '<recipe command>' --ready <url> --timeout 600 up`, one `--service` group per process the recipe boots. It prints `STARTED`, or `REUSED` for one already answering, and `FAILED <name> <reason> (log <path>)` when the boot fails. If the recipe needs secrets, a VPN or a cluster port-forward you can't set up, or the boot fails, skip the screenshots and name the blocker in the report. Once you're done, run `with-services.py --state <scratchpad>/services down`: it stops what it started and leaves what it reused.
 
 ## 3. Capture
 
 Use the tools of the headless `playwright` MCP server (`mcp__playwright__*`), never another browser server such as a signed-in one, to log in and set up the state, and `shots.mjs` to take the shots:
 
 1. Set the viewport to 1440x900 with `browser_resize`.
-2. Navigate to the page and log in.
-3. Set up the state from section 1, then save the session with `browser_run_code_unsafe`: `await page.context().storageState({ path: '<scratchpad>/state.json' })`.
-4. Take every screen reachable by URL in one call: `~/.claude/skills/create-deep-pr/scripts/shots.mjs --max 1440 --storage <scratchpad>/state.json --out <scratchpad>/shots '<url>@1440x900#<screen-and-state>' ...`, naming each shot after the screen and state, like `settings-billing-address`. `--max 1440` keeps them full width, since they go on the PR. It prints `SHOT <file> <w>x<h>`, or `SHOT_FAILED <url> <reason>` for one to retake. A screen only reachable by clicking gets `browser_take_screenshot` instead, with an absolute scratchpad `filename`, so the PNGs stay out of the working tree.
-5. Never read a PNG yourself. Give a subagent on the `screenshot` row of `~/.claude/skills/deep-plan/agent-models.md` every file path with what the shot must show, and have it open each and reply one line per file: `<file> OK` or `<file> RETAKE <what it shows instead>`. Retake each `RETAKE` and have the subagent check it again. A login page, an error page or an empty state doesn't count.
+2. Navigate to the page and log in. Wait for `networkidle` before reading or acting on a dynamic page.
+3. Screenshot or inspect the rendered DOM before choosing selectors.
+4. Set up the state from section 1, then save the session with `browser_run_code_unsafe`: `await page.context().storageState({ path: '<scratchpad>/state.json' })`.
+5. Take every screen reachable by URL in one call: `~/.claude/skills/create-deep-pr/scripts/shots.mjs --max 1440 --storage <scratchpad>/state.json --out <scratchpad>/shots '<url>@1440x900#<screen-and-state>' ...`, naming each shot after the screen and state, like `settings-billing-address`. `--max 1440` keeps them full width, since they go on the PR. It prints `SHOT <file> <w>x<h>`, or `SHOT_FAILED <url> <reason>` for one to retake. A screen only reachable by clicking gets `browser_take_screenshot` instead, with an absolute scratchpad `filename`, so the PNGs stay out of the working tree.
+6. Never read a PNG yourself. Give a subagent on the `screenshot` row of `~/.claude/skills/deep-plan/agent-models.md` every file path with what the shot must show, and have it open each and reply one line per file: `<file> OK` or `<file> RETAKE <what it shows instead>`. Retake each `RETAKE` and have the subagent check it again. A login page, an error page or an empty state doesn't count.
 
 Frame the changed region together with its surrounding form or table: pick the viewport height to fit it, or take an element screenshot with `browser_take_screenshot`.
 

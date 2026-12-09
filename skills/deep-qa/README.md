@@ -13,3 +13,24 @@ Review lenses (`review` mode): defects through Claude Code's built-in `/code-rev
 ```
 
 deep-plan calls it at its Phase 3 gate (`review`), Phase 4 (`verify`) and the second review gate.
+
+## Starting services
+
+`scripts/with-services.py` (Python 3, stdlib only) starts the services a journey needs, waits until each answers, runs a command and always stops what it started, process groups and Docker containers included. A service already answering is reused and left running.
+
+```
+scripts/with-services.py [--state DIR] SERVICE... -- CMD [ARG...]   # up, CMD, always down; exits with CMD's code
+scripts/with-services.py  --state DIR  SERVICE... up                # up and leave running
+scripts/with-services.py  --state DIR down                          # stop what DIR records
+scripts/with-services.py  --state DIR status                        # UP|DOWN <name> <ready> started|reused
+
+SERVICE = --service NAME --cmd SHELL --ready URL|tcp:PORT
+          [--cwd DIR] [--env K=V]... [--timeout SECONDS (default 120)]
+          [--label K=V] [--fail-on REGEX] [--stop SHELL]
+```
+
+- `--ready`: a URL is ready on any HTTP status below 500 (certificates unchecked on `localhost` and `127.0.0.1`); `tcp:PORT` when a connect succeeds.
+- `--stop`: for a one-shot command that starts its own processes and exits, such as `docker compose up -d`; stopping runs this instead of killing the process group.
+- `--label`: stopping removes every container with this label. Without one, it removes the containers that appeared while the service started, which can catch a container another run started at the same moment.
+
+It prints one line per event: `REUSED <name> <ready>`, `STARTED <name> <ready> <n>s`, `FAILED <name> <reason> (log <path>)`, `STOPPED <name>`, `WARN <text>`. A boot failure exits 1 without running the command; SIGINT and SIGTERM exit 130 and 143, after stopping. The idea comes from the `with_server.py` helper in Anthropic's [webapp-testing skill](https://github.com/anthropics/skills/tree/main/skills/webapp-testing).
