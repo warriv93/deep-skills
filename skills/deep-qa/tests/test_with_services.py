@@ -200,6 +200,31 @@ class WithServicesTest(unittest.TestCase):
         self.assertEqual(1, code)
         self.assertIn(f"FAILED a port {port} is taken by something else", lines)
 
+    def test_a_port_held_by_something_that_does_not_speak_http_counts_as_taken(self):
+        port = free_port()
+        holder = socket.socket()
+        holder.bind(("127.0.0.1", port))
+        holder.listen()
+        self.addCleanup(holder.close)
+
+        def answer_garbage():
+            while True:
+                try:
+                    conn, _ = holder.accept()
+                except OSError:
+                    return
+                conn.sendall(b"hello\r\n\r\n")
+                conn.close()
+
+        threading.Thread(target=answer_garbage, daemon=True).start()
+        a, _, _ = self.http_service("a", port)
+
+        code, lines, err = self.run_engine(*a, "--", "true")
+
+        self.assertEqual(1, code)
+        self.assertNotIn("Traceback", err)
+        self.assertIn(f"FAILED a port {port} is taken by something else", lines)
+
     def assertBootFailure(self, service, reason):
         a, _, a_pgid = self.http_service("a")
         marker = self.tmp / "ran"
@@ -258,6 +283,21 @@ class WithServicesTest(unittest.TestCase):
     def test_sigterm_during_the_wait_stops_services(self):
         self.assertSignalTearsDown(signal.SIGTERM, during_cmd=False)
 
+    def test_sighup_during_the_command_stops_services(self):
+        self.assertSignalTearsDown(signal.SIGHUP, during_cmd=True)
+
+    def test_stop_sends_term_that_the_service_can_handle(self):
+        port = free_port()
+        url = f"http://127.0.0.1:{port}/"
+        marker = self.tmp / "got-term"
+        cmd = f"trap 'touch {marker}; exit 0' TERM; {PY} -m http.server {port} --bind 127.0.0.1 & wait"
+
+        code, lines, _ = self.run_engine("--service", "a", "--cmd", cmd, "--ready", url, "--", "true")
+
+        self.assertEqual(0, code)
+        self.assertIn("STOPPED a", lines)
+        self.assertTrue(marker.exists())
+
     def test_stop_kills_a_grandchild_that_ignores_term(self):
         grandchild = self.tmp / "grandchild.pid"
         spawn = f"sh -c 'trap \"\" TERM; echo $$ > {grandchild}; while :; do {SLEEP} 1; done' & "
@@ -286,6 +326,59 @@ class WithServicesTest(unittest.TestCase):
         self.assertIn("STOPPED a", lines)
         self.assertTrue(stopped.exists())
         self.assertTrue(eventually(lambda: not answers(url), 3))
+
+    def test_a_one_shot_service_still_running_after_its_stop_command_is_killed(self):
+        a, url, pgid = self.http_service("a")
+
+        code, lines, _ = self.run_engine(*a, "--stop", "true", "--", "true")
+
+        self.assertEqual(0, code)
+        self.assertIn("STOPPED a", lines)
+        self.assertTrue(eventually(lambda: not group_alive(int(pgid.read_text())), 2))
+        self.assertFalse(answers(url))
+
+    def test_down_goes_on_past_a_stop_command_that_cannot_run(self):
+        a, a_url, _ = self.http_service("a")
+        gone = self.tmp / "gone"
+        gone.mkdir()
+        b, b_url, _ = self.http_service("b")
+        self.run_engine("--state", str(self.state), *a, *b, "--cwd", str(gone), "--stop", "true", "up")
+        gone.rmdir()
+
+        code, lines, _ = self.run_engine("--state", str(self.state), "down")
+
+        self.assertEqual(0, code)
+        self.assertGrammar(lines)
+        self.assertIn("STOPPED a", lines)
+        self.assertFalse(answers(a_url) or answers(b_url))
+
+    def test_down_leaves_alone_a_recorded_process_group_that_is_no_longer_the_one_started(self):
+        stranger = subprocess.Popen([SLEEP, "30"], start_new_session=True)
+        self.leftovers.append(stranger)
+        self.state.mkdir(mode=0o700)
+        (self.state / "services.json").write_text(json.dumps([
+            {"name": "a", "ready": "tcp:1", "pgid": stranger.pid, "reused": False, "stop": None,
+             "label": None, "containers": [], "started_at": "Thu Jan  1 00:00:00 1970"}]))
+
+        code, lines, _ = self.run_engine("--state", str(self.state), "down")
+
+        self.assertEqual(0, code)
+        self.assertTrue([l for l in lines if l.startswith("WARN a ")])
+        self.assertIsNone(stranger.poll())
+
+    def test_a_run_sharing_state_with_an_earlier_up_stops_only_what_it_started(self):
+        a, a_url, _ = self.http_service("a")
+        b, b_url, _ = self.http_service("b")
+        self.run_engine("--state", str(self.state), *a, "up")
+
+        code, lines, _ = self.run_engine("--state", str(self.state), *b, "--", "true")
+
+        self.assertEqual(0, code)
+        self.assertEqual(["STOPPED b"], [l for l in lines if l.startswith("STOPPED")])
+        self.assertTrue(answers(a_url))
+        self.assertFalse(answers(b_url))
+        code, lines, _ = self.run_engine("--state", str(self.state), "status")
+        self.assertEqual([f"UP a {a_url} started"], lines)
 
     def test_containers_with_the_label_are_removed(self):
         self.docker_ps.write_text("c1\nc2\n")
@@ -386,6 +479,24 @@ class WithServicesTest(unittest.TestCase):
         self.assertIn("no-such-command-anywhere", err)
         self.assertIn("STOPPED a", lines)
         self.assertFalse(answers(url))
+
+    def test_a_bad_fail_on_or_ready_is_a_usage_error(self):
+        a, _, pgid = self.http_service("a")
+        for bad in (["--fail-on", "("], ["--ready", "tcp:abc"], ["--ready", "localhost:80"]):
+            code, _, err = self.run_engine(*a, *bad, "--", "true")
+            self.assertEqual(2, code, bad)
+            self.assertNotIn("Traceback", err)
+        self.assertFalse(pgid.exists())
+
+    def test_a_state_dir_others_can_write_is_refused(self):
+        self.state.mkdir()
+        self.state.chmod(0o777)
+
+        code, _, err = self.run_engine("--state", str(self.state), "down")
+
+        self.assertEqual(2, code)
+        self.assertIn("writable only by you", err)
+        self.state.chmod(0o700)
 
     def test_up_without_state_is_a_usage_error(self):
         a, _, _ = self.http_service("a")

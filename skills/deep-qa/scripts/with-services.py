@@ -12,8 +12,10 @@
 
 Lines: REUSED <name> <ready> | STARTED <name> <ready> <n>s | FAILED <name> <reason> (log <path>)
        | STOPPED <name> | WARN <text> | UP|DOWN <name> <ready> started|reused
-Exit: CMD's code; 1 on a boot failure; 2 on a usage error; 130/143 on SIGINT/SIGTERM.
+Exit: CMD's code; 1 on a boot failure; 2 on a usage error; 129/130/143 on SIGHUP/SIGINT/SIGTERM.
 """
+import fcntl
+import http.client
 import json
 import os
 import re
@@ -25,6 +27,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import uuid
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -34,6 +37,8 @@ from typing import Dict, List, Optional
 
 POLL_SECONDS = 1
 STOP_GRACE_SECONDS = 10
+STOP_COMMAND_SECONDS = 300
+HANDLED_SIGNALS = (signal.SIGHUP, signal.SIGINT, signal.SIGTERM)
 LOCAL_HOSTS = ("localhost", "127.0.0.1")
 MODES = ("up", "down", "status")
 
@@ -110,6 +115,10 @@ def parse(argv):
             key_value(value, arg)
             services[-1].label = value
         elif arg == "--fail-on":
+            try:
+                re.compile(value)
+            except re.error as e:
+                raise Usage(f"--fail-on {value!r} is not a regex: {e}")
             services[-1].fail_on = value
         elif arg == "--stop":
             services[-1].stop = value
@@ -124,7 +133,16 @@ def parse(argv):
     for s in services:
         if not s.cmd or not s.ready:
             raise Usage(f"service {s.name} needs --cmd and --ready")
+        if not _valid_ready(s.ready):
+            raise Usage(f"service {s.name}: --ready wants tcp:PORT or an http(s) URL, got {s.ready!r}")
     return services, mode, cmd, state
+
+
+def _valid_ready(spec):
+    if spec.startswith("tcp:"):
+        return spec[4:].isdigit()
+    url = urllib.parse.urlparse(spec)
+    return url.scheme in ("http", "https") and bool(url.hostname)
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -158,7 +176,7 @@ def ready(service):
         return True
     except urllib.error.HTTPError as e:
         return e.code < 500
-    except (OSError, ValueError):
+    except (OSError, ValueError, http.client.HTTPException):
         return False
 
 
@@ -219,29 +237,69 @@ def _wait_gone(pgid, proc, seconds):
 def _kill_group(pgid, proc):
     try:
         os.killpg(pgid, signal.SIGTERM)
-    except ProcessLookupError:
-        return
-    if not _wait_gone(pgid, proc, STOP_GRACE_SECONDS):
-        try:
+        if not _wait_gone(pgid, proc, STOP_GRACE_SECONDS):
             os.killpg(pgid, signal.SIGKILL)
-        except ProcessLookupError:
-            return
-        _wait_gone(pgid, proc, 5)
+            _wait_gone(pgid, proc, 5)
+    except ProcessLookupError:
+        pass
+
+
+def _started_at(pid):
+    try:
+        result = subprocess.run(["ps", "-o", "lstart=", "-p", str(pid)], capture_output=True, text=True)
+    except OSError:
+        return None
+    return result.stdout.strip() or None
+
+
+def _recycled(entry):
+    recorded = entry.get("started_at")
+    now = _started_at(entry["pgid"])
+    return bool(recorded and now and now != recorded)
+
+
+def _unblock_signals():
+    signal.pthread_sigmask(signal.SIG_UNBLOCK, HANDLED_SIGNALS)
+
+
+def _default_signals():
+    for sig in HANDLED_SIGNALS:
+        signal.signal(sig, signal.SIG_DFL)
 
 
 class Stack:
     def __init__(self, state):
         self.state = Path(state)
-        self.state.mkdir(parents=True, exist_ok=True)
+        self.state.mkdir(mode=0o700, parents=True, exist_ok=True)
+        info = self.state.stat()
+        if info.st_uid != os.getuid() or info.st_mode & 0o022:
+            raise Usage(f"state dir {self.state} must be yours and writable only by you")
         self.file = self.state / "services.json"
-        self.entries = json.loads(self.file.read_text()) if self.file.exists() else []
+        self.owner = uuid.uuid4().hex
+        self.entries = []
         self.procs = {}
         self.docker = Docker()
 
+    def _locked(self, change):
+        with open(self.state / "services.lock", "w") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            entries = json.loads(self.file.read_text()) if self.file.exists() else []
+            entries = change(entries)
+            if entries:
+                tmp = self.file.with_suffix(".tmp")
+                fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+                with os.fdopen(fd, "w") as out:
+                    json.dump(entries, out, indent=1)
+                os.replace(tmp, self.file)
+            elif self.file.exists():
+                self.file.unlink()
+            return entries
+
     def _save(self):
-        tmp = self.file.with_suffix(".tmp")
-        tmp.write_text(json.dumps(self.entries, indent=1))
-        os.replace(tmp, self.file)
+        self._locked(lambda entries: [e for e in entries if e.get("owner") != self.owner] + self.entries)
+
+    def recorded(self):
+        return self._locked(lambda entries: entries)
 
     def _log(self, name):
         return self.state / f"{name}.log"
@@ -252,7 +310,7 @@ class Stack:
 
     def _up(self, s):
         entry = {"name": s.name, "ready": s.ready, "pgid": None, "reused": False, "stop": s.stop,
-                 "label": s.label, "containers": [], "cwd": s.cwd, "env": s.env}
+                 "label": s.label, "containers": [], "cwd": s.cwd, "env": s.env, "owner": self.owner}
         if ready(s):
             entry["reused"] = True
             self.entries.append(entry)
@@ -264,31 +322,39 @@ class Stack:
             raise BootFailed(f"FAILED {s.name} port {port} is taken by something else")
         before = None if s.label else self.docker.running()
         log = self._log(s.name)
-        with open(log, "wb") as out:
-            try:
-                proc = subprocess.Popen(s.cmd, shell=True, cwd=s.cwd, env={**os.environ, **s.env},
-                                        stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT,
-                                        start_new_session=True)
-            except OSError as e:
-                raise BootFailed(f"FAILED {s.name} could not start: {e.strerror} (log {log})")
-        self.procs[s.name] = proc
-        entry["pgid"] = proc.pid
-        self.entries.append(entry)
-        self._save()
+        signal.pthread_sigmask(signal.SIG_BLOCK, HANDLED_SIGNALS)
+        try:
+            with open(log, "wb") as out:
+                try:
+                    proc = subprocess.Popen(s.cmd, shell=True, cwd=s.cwd, env={**os.environ, **s.env},
+                                            stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT,
+                                            start_new_session=True, preexec_fn=_unblock_signals)
+                except OSError as e:
+                    raise BootFailed(f"FAILED {s.name} could not start: {e.strerror} (log {log})")
+            self.procs[s.name] = proc
+            entry["pgid"] = proc.pid
+            entry["started_at"] = _started_at(proc.pid)
+            self.entries.append(entry)
+            self._save()
+        finally:
+            signal.pthread_sigmask(signal.SIG_UNBLOCK, HANDLED_SIGNALS)
         started = time.monotonic()
+        try:
+            self._wait_ready(s, proc, log, started)
+        finally:
+            self._record_containers(entry, before)
+        emit(f"STARTED {s.name} {s.ready} {int(time.monotonic() - started)}s")
+
+    def _wait_ready(self, s, proc, log, started):
         while True:
             reason = self._boot_problem(s, proc, log)
             if reason is None and ready(s):
-                break
-            elapsed = time.monotonic() - started
-            if reason is None and elapsed >= s.timeout:
+                return
+            if reason is None and time.monotonic() - started >= s.timeout:
                 reason = f"timed out after {int(s.timeout)}s"
             if reason:
-                self._record_containers(entry, before)
                 raise BootFailed(f"FAILED {s.name} {reason} (log {log})")
             time.sleep(POLL_SECONDS)
-        self._record_containers(entry, before)
-        emit(f"STARTED {s.name} {s.ready} {int(time.monotonic() - started)}s")
 
     def _boot_problem(self, s, proc, log):
         if s.fail_on:
@@ -308,32 +374,58 @@ class Stack:
             entry["containers"] = sorted(set(after) - set(before))
             self._save()
 
-    def down(self):
-        for entry in reversed(self.entries):
-            if not entry["reused"]:
-                self._stop(entry)
+    def down_own(self):
+        self._stop_all(self.entries)
         self.entries = []
-        if self.file.exists():
-            self.file.unlink()
+        self._save()
+
+    def down(self):
+        taken = []
+        self._locked(lambda entries: taken.extend(entries) or [])
+        self._stop_all(taken)
+
+    def _stop_all(self, entries):
+        for entry in reversed(entries):
+            if entry["reused"]:
+                continue
+            try:
+                self._stop(entry)
+            except OSError as e:
+                emit(f"WARN {entry['name']} could not be stopped: {e}")
 
     def _stop(self, entry):
+        proc = self.procs.get(entry["name"])
         if entry["stop"]:
-            subprocess.run(entry["stop"], shell=True, cwd=entry.get("cwd"),
-                           env={**os.environ, **(entry.get("env") or {})},
-                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            proc = self.procs.get(entry["name"])
-            if proc is not None:
-                proc.poll()
-        elif entry["pgid"]:
-            _kill_group(entry["pgid"], self.procs.get(entry["name"]))
+            self._run_stop_command(entry)
+        pgid = entry["pgid"]
+        if pgid and not _group_gone(pgid, proc):
+            if proc is None and _recycled(entry):
+                emit(f"WARN {entry['name']} process {pgid} is no longer the one started; left alone")
+            else:
+                _kill_group(pgid, proc)
         if entry["label"]:
             self.docker.remove(self.docker.labelled(entry["label"]))
         else:
             self.docker.remove(entry["containers"])
         emit(f"STOPPED {entry['name']}")
 
+    def _run_stop_command(self, entry):
+        try:
+            code = subprocess.run(entry["stop"], shell=True, cwd=entry.get("cwd"),
+                                  env={**os.environ, **(entry.get("env") or {})}, stdin=subprocess.DEVNULL,
+                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                  preexec_fn=_default_signals, timeout=STOP_COMMAND_SECONDS).returncode
+        except subprocess.TimeoutExpired:
+            emit(f"WARN {entry['name']} stop command timed out after {STOP_COMMAND_SECONDS}s")
+            return
+        except OSError as e:
+            emit(f"WARN {entry['name']} stop command could not run: {e}")
+            return
+        if code != 0:
+            emit(f"WARN {entry['name']} stop command exited with code {code}")
+
     def status(self):
-        for entry in self.entries:
+        for entry in self.recorded():
             probe = Service(entry["name"], ready=entry["ready"])
             emit(f"{'UP' if ready(probe) else 'DOWN'} {entry['name']} {entry['ready']} "
                  f"{'reused' if entry['reused'] else 'started'}")
@@ -344,7 +436,7 @@ def _raise_interrupted(signum, frame):
 
 
 def _ignore_signals():
-    for sig in (signal.SIGINT, signal.SIGTERM):
+    for sig in HANDLED_SIGNALS:
         signal.signal(sig, signal.SIG_IGN)
 
 
@@ -373,8 +465,7 @@ def _run_command(cmd):
     return 128 - code if code < 0 else code
 
 
-def run(services, cmd, state):
-    stack = Stack(state or tempfile.mkdtemp(prefix="with-services-"))
+def run(services, cmd, stack):
     try:
         stack.up(services)
         return _run_command(cmd)
@@ -385,41 +476,44 @@ def run(services, cmd, state):
         return e.code
     finally:
         _ignore_signals()
-        stack.down()
+        stack.down_own()
 
 
-def up(services, state):
-    stack = Stack(state)
+def up(services, stack):
+    booted = False
     try:
         stack.up(services)
+        booted = True
         return 0
     except BootFailed as e:
         emit(str(e))
-        code = 1
+        return 1
     except Interrupted as e:
-        code = e.code
-    _ignore_signals()
-    stack.down()
-    return code
+        return e.code
+    finally:
+        if not booted:
+            _ignore_signals()
+            stack.down_own()
 
 
 def main(argv):
     try:
         services, mode, cmd, state = parse(argv)
+        stack = Stack(state or tempfile.mkdtemp(prefix="with-services-"))
     except (Usage, ValueError) as e:
         print(f"with-services.py: {e}", file=sys.stderr)
         return 2
-    for sig in (signal.SIGINT, signal.SIGTERM):
+    for sig in HANDLED_SIGNALS:
         signal.signal(sig, _raise_interrupted)
     if mode == "run":
-        return run(services, cmd, state)
+        return run(services, cmd, stack)
     if mode == "up":
-        return up(services, state)
+        return up(services, stack)
     if mode == "down":
         _ignore_signals()
-        Stack(state).down()
+        stack.down()
     else:
-        Stack(state).status()
+        stack.status()
     return 0
 
 

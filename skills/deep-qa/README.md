@@ -30,7 +30,7 @@ SERVICE = --service NAME --cmd SHELL --ready URL|tcp:PORT
 ```
 
 - `--ready`: a URL is ready on any HTTP status below 500 (certificates unchecked on `localhost` and `127.0.0.1`); `tcp:PORT` when a connect succeeds.
-- `--stop`: for a one-shot command that starts its own processes and exits, such as `docker compose up -d`; stopping runs this instead of killing the process group.
+- `--stop`: for a one-shot command that starts its own processes and exits, such as `docker compose up -d`; stopping runs this, then kills the process group if it still runs.
 - `--label`: stopping removes every container with this label. Without one, it removes the containers that appeared while the service started, which can catch a container another run started at the same moment.
 
-It prints one line per event: `REUSED <name> <ready>`, `STARTED <name> <ready> <n>s`, `FAILED <name> <reason> (log <path>)`, `STOPPED <name>`, `WARN <text>`. A boot failure exits 1 without running the command; SIGINT and SIGTERM exit 130 and 143, after stopping. The idea comes from the `with_server.py` helper in Anthropic's [webapp-testing skill](https://github.com/anthropics/skills/tree/main/skills/webapp-testing).
+It prints one line per event: `REUSED <name> <ready>`, `STARTED <name> <ready> <n>s`, `FAILED <name> <reason> (log <path>)`, `STOPPED <name>`, `WARN <text>`. A boot failure exits 1 without running the command; SIGHUP, SIGINT and SIGTERM exit 129, 130 and 143, after stopping. The state dir must be yours and writable only by you. The idea comes from the `with_server.py` helper in Anthropic's [webapp-testing skill](https://github.com/anthropics/skills/tree/main/skills/webapp-testing).
