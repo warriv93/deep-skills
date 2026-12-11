@@ -1613,7 +1613,7 @@ def retro_text(p, m, named, book, snags):
             "changes nothing is a fix too (`delete`).",
             "- No findings is a valid answer.", "",
             "Record each finding with:",
-            f"  {cli} finding add --key <kebab-slug> --kind retro|tokens --target <skill, podium, or repo:<name>> "
+            f"  {cli} finding add --key <kebab-slug> --kind retro|tokens --target <the skill's name (deep-plan), podium, or repo:<name>> "
             f"--title \"<one line>\" --moment \"<the evidence>\" --fix {FINDING_FIXES} --severity high|normal "
             f"[--saving <tokens/week, tokens kind only>] --milestone {mid}",
             "",
