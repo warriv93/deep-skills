@@ -21,7 +21,7 @@
 #   Package.swift         build, test
 # --only runs just those gates, still in gate order; an unknown name exits 2.
 # Known flakes: <dir>/.deep-plan/flakes.txt (or --flakes <file>), one extended regex per line. A failing
-# gate whose failing-test lines (FAIL, RED, failed, ✗) all match one is rerun once and printed as
+# gate whose failing-test lines (FAIL, RED, failed, ✗, "X FAIL:" details, which stand in for their bare "FAIL <file>" header) all match one is rerun once and printed as
 #   FLAKE <name> rerun PASS <seconds>s     or, still failing, FAIL as above
 set -uo pipefail
 
@@ -150,7 +150,9 @@ flake_re="$( [ -f "$flakes" ] && grep -vE '^(#|$)' "$flakes" | paste -sd'|' - )"
 # only_flakes <log>: true when the log's failing-test lines exist and all match a known flake.
 only_flakes() {
   [ -n "$flake_re" ] || return 1
-  local failing; failing="$(sed $'s/\x1b\\[[0-9;]*m//g' "$1" | grep -E '^ *(FAIL|RED|✗)\b|failed' || true)"
+  local failing details; failing="$(sed $'s/\x1b\\[[0-9;]*m//g' "$1" | grep -E '^ *(FAIL|RED|✗)\b|[A-Z] FAIL:|failed' || true)"
+  details="$(grep -vE '^ *FAIL +[^ ]+ *$' <<<"$failing" || true)"
+  [ -n "$details" ] && failing="$details"
   [ -n "$failing" ] && ! grep -qvE "$flake_re" <<<"$failing"
 }
 
