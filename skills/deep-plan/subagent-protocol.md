@@ -20,7 +20,9 @@ Every spawn names its model and effort from its job's row in [agent-models.md](a
 
 - Static rules first, then the task, then the variable part (paths, a diff index) last, so briefs share a prompt-cache prefix.
 - Name files by path; the subagent reads them itself, as targeted reads, which the brief states: Grep first, then Read with `offset`/`limit`, and a persisted tool-results file or any file over 300 lines grepped, never read whole.
-- A subagent that reviews a diff gets the **review pack**: `~/.claude/skills/deep-plan/scripts/review-pack.sh . <base> WORKTREE <scratch>/pack` writes one filtered diff per changed file and prints an index (`+a -d <path> → <diff file>`, what it skipped, totals). Put that index last; it reads the diffs of its axis in place of running `git diff`.
+- When the repo keeps an agent quickstart (CLAUDE.md names one, e.g. `docs/agent-quickstart.md`), name it first in the brief: its commands, flakes and conventions replace what a subagent would otherwise rediscover. CLAUDE.md and its `@` imports are already in the subagent's context; the brief says not to re-read them, nor any skill file other than the one it runs.
+- Repo scripts that summarise (a quiet contract runner, a test filter, a journey harness) go in the brief in place of the raw commands, so their full logs stay on disk.
+- A subagent that reviews a diff gets the **review pack**: `~/.claude/skills/deep-plan/scripts/review-pack.sh . <base> WORKTREE <scratch>/pack` writes one filtered diff per changed file and prints an index (`+a -d <path> → <diff file>`, what it skipped, totals). Put that index last; it reads the diffs of its axis in place of running `git diff`, each with `grep -n '^[+-]'` or an `offset`/`limit` read for a diff over 150 lines, never `cat` of several diffs at once.
 
 ## Reply cap
 

@@ -20,16 +20,20 @@
 #   pom.xml               test (mvnw or mvn)        build.gradle[.kts]  test (gradlew or gradle)
 #   Package.swift         build, test
 # --only runs just those gates, still in gate order; an unknown name exits 2.
+# Known flakes: <dir>/.deep-plan/flakes.txt (or --flakes <file>), one extended regex per line. A failing
+# gate whose failing-test lines (FAIL, RED, failed, ✗) all match one is rerun once and printed as
+#   FLAKE <name> rerun PASS <seconds>s     or, still failing, FAIL as above
 set -uo pipefail
 
 [ $# -ge 1 ] || { echo "Usage: gates.sh <dir> [--only name,...] [--pinned <file>] [--logs <dir>]" >&2; exit 2; }
 dir="$(cd "$1" && pwd)"; shift
-only=""; pinned="$dir/.deep-plan/contract.cmds"; logs=""; history=""
+only=""; pinned="$dir/.deep-plan/contract.cmds"; logs=""; history=""; flakes="$dir/.deep-plan/flakes.txt"
 while [ $# -gt 0 ]; do
   case "$1" in
     --only) only="${2:-}"; shift 2;;
     --pinned) pinned="${2:-}"; shift 2;;
     --logs) logs="${2:-}"; history="$logs/gates.jsonl"; shift 2;;
+    --flakes) flakes="${2:-}"; shift 2;;
     *) echo "unknown argument $1" >&2; exit 2;;
   esac
 done
@@ -142,6 +146,14 @@ record() {
   return 0
 }
 
+flake_re="$( [ -f "$flakes" ] && grep -vE '^(#|$)' "$flakes" | paste -sd'|' - )"
+# only_flakes <log>: true when the log's failing-test lines exist and all match a known flake.
+only_flakes() {
+  [ -n "$flake_re" ] || return 1
+  local failing; failing="$(sed $'s/\x1b\\[[0-9;]*m//g' "$1" | grep -E '^ *(FAIL|RED|✗)\b|failed' || true)"
+  [ -n "$failing" ] && ! grep -qvE "$flake_re" <<<"$failing"
+}
+
 echo "LOGS $logs"
 failed=0; fails=()
 for i in "${!names[@]}"; do
@@ -152,6 +164,9 @@ for i in "${!names[@]}"; do
     secs=$((SECONDS - start)); record "$name" true "$secs"
     n="$(count_tests "$log")"
     echo "PASS $name${n:+ $n tests} ${secs}s"
+  elif only_flakes "$log" && mv "$log" "$log.flake" && (cd "$dir" && bash -c "${cmds[$i]}") >"$log" 2>&1 </dev/null; then
+    secs=$((SECONDS - start)); record "$name" true "$secs"
+    echo "FLAKE $name rerun PASS ${secs}s (first run: $log.flake)"
   else
     secs=$((SECONDS - start)); record "$name" false "$secs"
     failed=1; fails+=("$name")
