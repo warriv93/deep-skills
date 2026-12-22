@@ -505,7 +505,8 @@ def reverted_siblings(p, m, s, branch, story_branch):
             return subprocess.run(git_argv("apply", "--cached", "--check", f"--include={path}", "-"), cwd=p.repo,
                                   env=index[ref], input=patch, capture_output=True).returncode == 0
         for sha in shas:
-            patch = git(p, "diff", "--binary", f"{sha}^", sha).stdout.encode()
+            patch = subprocess.run(git_argv("diff", "--binary", f"{sha}^", sha), cwd=p.repo,
+                                   capture_output=True, check=True).stdout
             for path in git(p, "diff", "--name-only", "-z", f"{sha}^", sha).stdout.split("\0"):
                 if path and not applies(branch, patch, path) and applies(story_branch, patch, path):
                     found.append(f"{sha} {path}")
