@@ -375,7 +375,7 @@ def cmd_merge(p, args):
     """Rebase story/<id> onto its milestone's branch and fast-forward the branch to it, then install and run the
     milestone's contract there.
 
-    merge <story>... | <milestone>/<story>... [--land [--next]] [--force]
+    merge <story>... | <milestone>/<story>... [--land [--next]] [--force] [--accept-reverts]
     It merges in the worktree that has the milestone's branch checked out, else in the repo checkout, and runs
     quality.install.cmd, then quality.contract[].cmd there to <run dir>/contract.log. The merge that completes a wave
     (no story of the milestone left working or in approval) carries `wave: true` on its `merged` event. Prints one of:
@@ -385,7 +385,9 @@ def cmd_merge(p, args):
       DIRTY <id> <worktree>                    story/<id>'s worktree has uncommitted changes; nothing merged
       CONFLICT <id> <n>                        rebase aborted; n = conflicts so far
       REVERTS <id> <sha> <path>                per file story/<id> puts back as it was before a sibling story's
-                                               merged commit <sha> changed it; nothing merged
+                                               merged commit <sha> changed it, a rename aside; nothing merged.
+                                               --accept-reverts merges anyway, once each listed undo is checked
+                                               as the story's intent
       RED <id> <cmd> + the log's last 40 lines merge undone (reset --hard to the branch's tip before it)
       INSTALL-FAILED <id> <cmd> + the log's last 40 lines   quality.install failed; merge undone
       CONTRACT-CHANGED <digest> <repo>: <cmd>  not approved on this machine (`approve`); nothing merged
@@ -395,11 +397,12 @@ def cmd_merge(p, args):
       PENDING <ids> | PENDING -                   the ids it never reached
     A milestone another person owns is refused unless --force.
     """
-    ids = [a for a in args if a not in ("--force", "--land", "--next")]
+    ids = [a for a in args if a not in ("--force", "--land", "--next", "--accept-reverts")]
     if not ids or "--next" in args and "--land" not in args:
-        sys.exit("merge <story>... | <milestone>/<story>... [--land [--next]] [--force]")
+        sys.exit("merge <story>... | <milestone>/<story>... [--land [--next]] [--force] [--accept-reverts]")
+    accept_reverts = "--accept-reverts" in args
     if len(ids) == 1 and "--land" not in args:
-        return merge_story(p, ids[0], "--force" in args)
+        return merge_story(p, ids[0], "--force" in args, accept_reverts)
     seen, queue = set(), []
     for ident in ids:
         m, s = find_story(p, ident)
@@ -409,7 +412,7 @@ def cmd_merge(p, args):
             queue.append(ident)
     land_args = [a for a in ("--next", "--force") if a in args]
     for i, ident in enumerate(queue):
-        code, result = outcome(lambda: merge_story(p, ident, "--force" in args), MERGE_RESULTS)
+        code, result = outcome(lambda: merge_story(p, ident, "--force" in args, accept_reverts), MERGE_RESULTS)
         if code is None and "--land" in args:
             code, result = outcome(lambda: cmd_land(p, [ident, *land_args]), LAND_RESULTS)
         if code is not None:
@@ -418,7 +421,7 @@ def cmd_merge(p, args):
             sys.exit(code)
 
 
-def merge_story(p, target, force):
+def merge_story(p, target, force, accept_reverts=False):
     """`merge` of one story, exiting with its result's code: 1 CONTRACT-CHANGED, 2 CONFLICT, 3 RED, 4 INSTALL-FAILED,
     5 EMPTY, 6 DIRTY, 7 REVERTS."""
     mid, _, sid = target.rpartition("/")
@@ -449,7 +452,8 @@ def merge_story(p, target, force):
     reverts = reverted_siblings(p, m, s, branch, story_branch)
     if reverts:
         print("\n".join(f"REVERTS {s['id']} {r}" for r in reverts))
-        sys.exit(7)
+        if not accept_reverts:
+            sys.exit(7)
     commits = git_commits(p, ["--end-of-options", f"{branch}..{story_branch}"])
     before = git(p, "rev-parse", "HEAD", cwd=cwd).stdout.strip()
     git(p, "merge", "--ff-only", "--end-of-options", story_branch, cwd=cwd)
@@ -495,6 +499,9 @@ def reverted_siblings(p, m, s, branch, story_branch):
     if not shas:
         return []
     found = []
+    renamed = {line.split("\t")[1] for line in
+               git(p, "diff", "-M", "--diff-filter=R", "--name-status", branch, story_branch).stdout.splitlines()
+               if "\t" in line}
     with tempfile.TemporaryDirectory() as tmp:
         index = {}
         for name, ref in (("branch", branch), ("story", story_branch)):
@@ -508,7 +515,8 @@ def reverted_siblings(p, m, s, branch, story_branch):
             patch = subprocess.run(git_argv("diff", "--binary", f"{sha}^", sha), cwd=p.repo,
                                    capture_output=True, check=True).stdout
             for path in git(p, "diff", "--name-only", "-z", f"{sha}^", sha).stdout.split("\0"):
-                if path and not applies(branch, patch, path) and applies(story_branch, patch, path):
+                if path and path not in renamed and not applies(branch, patch, path) \
+                        and applies(story_branch, patch, path):
                     found.append(f"{sha} {path}")
     return found
 

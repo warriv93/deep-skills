@@ -336,6 +336,22 @@ class Merge(Run):
         self.assertEqual(git(self.feature, "rev-parse", "HEAD"), before)
         self.assertEqual(self.milestone()["stories"][0]["status"], "todo")
 
+    def test_a_story_that_renames_a_siblings_file_merges(self):
+        tree = self.merge_sibling_s2()
+        git(tree, "rebase", "-q", "feat")
+        git(tree, "mv", "lib.txt", "License.txt")
+        git(tree, "commit", "-q", "-m", "chore: one\n\nStory: S1")
+        self.assertTrue(self.podium("merge", "S1").startswith("MERGED S1 2 commits"))
+
+    def test_an_intended_undo_of_a_siblings_change_merges_when_accepted(self):
+        tree = self.merge_sibling_s2()
+        git(tree, "reset", "-q", "--soft", "feat")
+        git(tree, "commit", "-q", "-m", "feat: one\n\nStory: S1")
+        sibling = self.milestone()["stories"][1]["commits"][0]["sha"]
+        out = self.podium("merge", "S1", "--accept-reverts")
+        self.assertEqual(out.splitlines()[0], f"REVERTS S1 {sibling} lib.txt")
+        self.assertTrue(out.splitlines()[1].startswith("MERGED S1 1 commits"))
+
     def test_a_story_that_edits_a_siblings_lines_merges(self):
         tree = self.merge_sibling_s2()
         git(tree, "rebase", "-q", "feat")
@@ -419,7 +435,7 @@ class MergeQueue(Run):
 
     def test_next_without_land_merges_nothing(self):
         self.assertEqual(self.podium("merge", "S1", "--next", code=1),
-                         "merge <story>... | <milestone>/<story>... [--land [--next]] [--force]\n")
+                         "merge <story>... | <milestone>/<story>... [--land [--next]] [--force] [--accept-reverts]\n")
         self.assertEqual(self.statuses(), ["working", "working", "working", "todo"])
 
     def test_peek_shows_the_gates_and_commit_the_merge_recorded(self):
